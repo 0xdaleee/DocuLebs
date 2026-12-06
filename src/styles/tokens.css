@@ -1,0 +1,56 @@
+:root {
+  color-scheme: light dark;
+
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --desk-canvas: #E6EAEF;
+  --surface-rail: #F7F9FB;
+  --surface-elevated: #FFFFFF;
+  --border-hairline: #C7D0DC;
+  --border-control: #6E7D91;
+  --ink-primary: #16202C;
+  --ink-muted: #4E5D6F;
+  --reg-cobalt: #0E5CAD;
+  --reg-cobalt-ink: #FFFFFF;
+  --reg-cobalt-tint: color-mix(in oklab, #0E5CAD 12%, #FFFFFF);
+  --alert-crimson: #B42318;
+  --alert-surface: color-mix(in oklab, #B42318 10%, #FFFFFF);
+
+  --target-size: 24px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --focus-ring: 2px solid var(--reg-cobalt);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --desk-canvas: #1A2029;
+    --surface-rail: #222934;
+    --surface-elevated: #2A3341;
+    --border-hairline: #394454;
+    --border-control: #8393A8;
+    --ink-primary: #EEF2F6;
+    --ink-muted: #A9B6C6;
+    --reg-cobalt: #4D9BFF;
+    --reg-cobalt-ink: #0B1522;
+    --reg-cobalt-tint: color-mix(in oklab, #4D9BFF 18%, #222934);
+    --alert-crimson: #F97066;
+    --alert-surface: color-mix(in oklab, #F97066 16%, #222934);
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --focus-ring: 2px solid CanvasText;
+    --border-hairline: CanvasText;
+    --border-control: ButtonText;
+    --reg-cobalt: Highlight;
+    --reg-cobalt-ink: HighlightText;
+  }
+}

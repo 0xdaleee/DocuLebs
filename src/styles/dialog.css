@@ -1,0 +1,30 @@
+dialog:modal {
+  overscroll-behavior: contain;
+  background: var(--surface-rail);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 0;
+  max-inline-size: min(30rem, calc(100dvw - 2rem));
+  inline-size: 100%;
+  max-block-size: calc(100dvh - 2rem);
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(11 18 28 / 0.55);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    animation: doculens-dialog-in 160ms ease-out both;
+  }
+}
+
+@keyframes doculens-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
