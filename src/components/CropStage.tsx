@@ -56,6 +56,8 @@ interface CropStageProps {
   rotation: Rotation;
   mode: WorkspaceMode;
   previewUrl: string | null;
+  originalPreviewUrl?: string | null;
+  isComparing?: boolean;
   status?: 'processing' | 'ready' | 'error';
   errorMessage?: string;
   onQuadChange: (quad: Quad) => void;
@@ -69,6 +71,8 @@ export function CropStage({
   rotation,
   mode,
   previewUrl,
+  originalPreviewUrl,
+  isComparing,
   status = 'ready',
   errorMessage,
   onQuadChange,
@@ -227,6 +231,8 @@ export function CropStage({
   };
 
   if (mode === 'enhance') {
+    const showingOriginal = Boolean(isComparing && originalPreviewUrl);
+    const activeImgUrl = showingOriginal ? originalPreviewUrl : previewUrl;
     return (
       <div className={styles.stage}>
         <div className={styles.stageBounds}>
@@ -239,12 +245,17 @@ export function CropStage({
                 </button>
               ) : null}
             </div>
-          ) : previewUrl ? (
-            <img
-              src={previewUrl}
-              alt="Processed document preview"
-              className={styles.previewImg}
-            />
+          ) : activeImgUrl ? (
+            <>
+              <img
+                src={activeImgUrl}
+                alt={showingOriginal ? 'Original warped document preview' : 'Processed document preview'}
+                className={styles.previewImg}
+              />
+              {showingOriginal ? (
+                <span className={styles.compareBadge}>Original</span>
+              ) : null}
+            </>
           ) : (
             <p>Rendering preview...</p>
           )}

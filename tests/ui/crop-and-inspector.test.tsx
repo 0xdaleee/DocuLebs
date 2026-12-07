@@ -473,4 +473,152 @@ describe('InspectorRail', () => {
     expect(onEditCrop).toHaveBeenCalledTimes(1);
     expect(onRotate).toHaveBeenCalledTimes(2);
   });
+
+  it('renders all 5 presets in order, live thumbnail <img> elements, and Compare toggle in enhance mode', async () => {
+    const user = userEvent.setup();
+    const onFilterChange = vi.fn();
+    const onToggleCompare = vi.fn();
+    const filterThumbs = {
+      enhance: 'blob:thumb-enhance',
+      lighten: 'blob:thumb-lighten',
+      bw: 'blob:thumb-bw',
+      grayscale: 'blob:thumb-grayscale',
+      original: 'blob:thumb-original',
+    };
+
+    const { container, rerender } = render(
+      <InspectorRail
+        mode="enhance"
+        filter={DEFAULT_FILTER_SETTINGS}
+        filterThumbs={filterThumbs}
+        isComparing={false}
+        onToggleCompare={onToggleCompare}
+        onFilterChange={onFilterChange}
+        onEditCrop={vi.fn()}
+        onApplyCrop={vi.fn()}
+        onRotate={vi.fn()}
+        onAutoDetect={vi.fn()}
+        onFullFrame={vi.fn()}
+      />,
+    );
+
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+    expect(radios.map((r) => r.value)).toEqual(['enhance', 'lighten', 'bw', 'grayscale', 'original']);
+    expect(radios.map((r) => r.closest('label')?.textContent?.replace('✓', '').trim())).toEqual([
+      'Enhance',
+      'Lighten',
+      'B&W',
+      'Grayscale',
+      'Original',
+    ]);
+
+    const imgs = container.querySelectorAll('label img');
+    expect(imgs).toHaveLength(5);
+    expect(Array.from(imgs).map((img) => img.getAttribute('src'))).toEqual([
+      'blob:thumb-enhance',
+      'blob:thumb-lighten',
+      'blob:thumb-bw',
+      'blob:thumb-grayscale',
+      'blob:thumb-original',
+    ]);
+
+    await user.click(screen.getByRole('radio', { name: 'Lighten' }));
+    expect(onFilterChange).toHaveBeenCalledWith({
+      preset: 'lighten',
+      brightness: 0,
+      contrast: 0,
+    });
+
+    const compareBtn = screen.getByRole('button', { name: 'Compare' });
+    expect(compareBtn).toHaveAttribute('aria-pressed', 'false');
+    await user.click(compareBtn);
+    expect(onToggleCompare).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <InspectorRail
+        mode="enhance"
+        filter={DEFAULT_FILTER_SETTINGS}
+        filterThumbs={filterThumbs}
+        isComparing={true}
+        onToggleCompare={onToggleCompare}
+        onFilterChange={onFilterChange}
+        onEditCrop={vi.fn()}
+        onApplyCrop={vi.fn()}
+        onRotate={vi.fn()}
+        onAutoDetect={vi.fn()}
+        onFullFrame={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Compare is only shown in enhance mode
+    rerender(
+      <InspectorRail
+        mode="crop"
+        filter={DEFAULT_FILTER_SETTINGS}
+        filterThumbs={filterThumbs}
+        isComparing={true}
+        onToggleCompare={onToggleCompare}
+        onFilterChange={onFilterChange}
+        onEditCrop={vi.fn()}
+        onApplyCrop={vi.fn()}
+        onRotate={vi.fn()}
+        onAutoDetect={vi.fn()}
+        onFullFrame={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Compare' })).toBeNull();
+  });
+
+  it('enforces layout-stable choice card CSS without font-weight or padding shifts on :checked', () => {
+    const css = readFileSync(resolve('src/components/InspectorRail.module.css'), 'utf8');
+    expect(css).toMatch(/\.radioCard\s*\{[^}]*border:\s*2px\s+solid\s+var\(--border-control\)/s);
+    expect(css).toContain('@container workbench (inline-size <= 56rem)');
+    expect(css).toMatch(/\.radioCard:has\(input:checked\)/);
+    expect(css).toMatch(/\.radioCard:has\(input:focus-visible\)/);
+    expect(css).toMatch(/\.toolBtn\[aria-pressed='true'\]/);
+
+    const checkedBlockMatch = css.match(/\.radioCard:has\(input:checked\)[^{]*\{([^}]*)\}/s);
+    expect(checkedBlockMatch).not.toBeNull();
+    expect(checkedBlockMatch![1]).not.toMatch(/font-weight\s*:/);
+    expect(checkedBlockMatch![1]).not.toMatch(/padding\s*:/);
+    expect(checkedBlockMatch![1]).not.toMatch(/border-width\s*:/);
+  });
+});
+
+describe('CropStage before/after Compare mode', () => {
+  it('displays originalPreviewUrl and Original badge when isComparing is true, and previewUrl when false', () => {
+    const { rerender } = render(
+      <CropStage
+        sourceBlob={new Blob(['x'], { type: 'image/jpeg' })}
+        quad={FALLBACK_QUAD}
+        rotation={0}
+        mode="enhance"
+        previewUrl="blob:enhanced"
+        originalPreviewUrl="blob:original"
+        isComparing={false}
+        onQuadChange={vi.fn()}
+      />,
+    );
+
+    const img = screen.getByRole('img');
+    expect(img).toHaveAttribute('src', 'blob:enhanced');
+    expect(screen.queryByText('Original')).toBeNull();
+
+    rerender(
+      <CropStage
+        sourceBlob={new Blob(['x'], { type: 'image/jpeg' })}
+        quad={FALLBACK_QUAD}
+        rotation={0}
+        mode="enhance"
+        previewUrl="blob:enhanced"
+        originalPreviewUrl="blob:original"
+        isComparing={true}
+        onQuadChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:original');
+    expect(screen.getByText('Original')).toBeInTheDocument();
+  });
 });
