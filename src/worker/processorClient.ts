@@ -31,7 +31,6 @@ export function createWorkerProcessor(
 ): DocumentProcessor {
   let worker: WorkerLike | null = null;
   let seq = 0;
-  let restartCount = 0;
   const pending = new Map<string, PendingJob>();
   const latestByCancelKey = new Map<string, string>();
 
@@ -43,10 +42,20 @@ export function createWorkerProcessor(
     pending.clear();
   }
 
+  function resetWorker(targetWorker: WorkerLike, error: Error): void {
+    if (worker !== targetWorker) return;
+    targetWorker.onmessage = null;
+    targetWorker.onerror = null;
+    targetWorker.terminate();
+    worker = null;
+    rejectAll(error);
+  }
+
   function ensureWorker(): WorkerLike {
     if (worker) return worker;
     const w = factory();
     w.onmessage = (ev: MessageEvent) => {
+      if (worker !== w) return;
       const msg = ev.data as { id: string; ok: boolean; result?: unknown; error?: string };
       const job = pending.get(msg.id);
       if (!job) return;
@@ -66,12 +75,8 @@ export function createWorkerProcessor(
     };
 
     w.onerror = (ev: ErrorEvent) => {
-      w.terminate();
-      worker = null;
-      rejectAll(new Error(`Worker crashed: ${ev.message || 'unknown error'}`));
-      if (restartCount < 1) {
-        restartCount++;
-      }
+      if (worker !== w) return;
+      resetWorker(w, new Error(`Worker crashed: ${ev.message || 'unknown error'}`));
     };
 
     worker = w;
@@ -94,8 +99,7 @@ export function createWorkerProcessor(
     const activeWorker = ensureWorker();
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`Processing timed out after ${timeoutMs}ms`));
+        resetWorker(activeWorker, new Error(`Processing timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
       pending.set(id, {
@@ -104,7 +108,13 @@ export function createWorkerProcessor(
         timer,
         cancelKey,
       });
-      activeWorker.postMessage({ ...payload, id }, transfer);
+      try {
+        activeWorker.postMessage({ ...payload, id }, transfer);
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(err);
+      }
     });
   }
 
@@ -147,9 +157,11 @@ export function createWorkerProcessor(
     },
 
     dispose(): void {
-      rejectAll(new Error('Processor disposed'));
-      worker?.terminate();
-      worker = null;
+      if (worker) {
+        resetWorker(worker, new Error('Processor disposed'));
+      } else {
+        rejectAll(new Error('Processor disposed'));
+      }
     },
   };
 }
