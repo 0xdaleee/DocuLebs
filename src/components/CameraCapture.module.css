@@ -1,0 +1,60 @@
+.wrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1rem;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+.video {
+  max-block-size: 68dvh;
+  inline-size: min(44rem, 100%);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-control);
+  background: #0d131a;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.shutter {
+  background: var(--reg-cobalt);
+  color: var(--reg-cobalt-ink);
+  border: 1px solid var(--reg-cobalt);
+  border-radius: var(--radius-sm);
+  padding: 0.625rem 1.25rem;
+  font-weight: 500;
+}
+
+.secondary {
+  background: var(--surface-rail);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.625rem 1rem;
+}
+
+.fallbackBox {
+  inline-size: min(30rem, 100%);
+  background: var(--surface-rail);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.hiddenInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

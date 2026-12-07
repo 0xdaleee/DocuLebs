@@ -1,0 +1,62 @@
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: max(0.625rem, env(safe-area-inset-top, 0px)) 1rem 0.625rem;
+  background: var(--surface-rail);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.brandGroup {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.title {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.count {
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.secondaryBtn {
+  background: transparent;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.375rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.primaryBtn {
+  background: var(--reg-cobalt);
+  color: var(--reg-cobalt-ink);
+  border: 1px solid var(--reg-cobalt);
+  border-radius: var(--radius-sm);
+  padding: 0.375rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.primaryBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.progress {
+  inline-size: 4.5rem;
+  block-size: 0.375rem;
+}
