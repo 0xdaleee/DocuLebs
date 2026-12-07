@@ -1,4 +1,5 @@
 import { orderQuadClockwise } from './contours';
+import { downscaleImage } from './grayscale';
 import type { Quad, RawImage } from './types';
 
 function solveLinear8x8(A: number[][], b: number[]): number[] | null {
@@ -50,6 +51,10 @@ export function computeInverseHomography(
   dstH: number,
   srcQuadPx: Quad,
 ): Float64Array | null {
+  if (dstW <= 0 || dstH <= 0 || !Number.isFinite(dstW) || !Number.isFinite(dstH)) {
+    return null;
+  }
+
   const dst: Quad = [
     { x: 0, y: 0 },
     { x: dstW, y: 0 },
@@ -72,14 +77,29 @@ export function computeInverseHomography(
 
   const h = solveLinear8x8(A, b);
   if (!h || h.some((v) => !Number.isFinite(v))) return null;
-  return new Float64Array([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1]);
+
+  const H = new Float64Array([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1]);
+  const det =
+    H[0] * (H[4] * H[8] - H[5] * H[7]) -
+    H[1] * (H[3] * H[8] - H[5] * H[6]) +
+    H[2] * (H[3] * H[7] - H[4] * H[6]);
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-8) return null;
+
+  for (const pt of dst) {
+    if (Math.abs(H[6] * pt.x + H[7] * pt.y + H[8]) < 1e-6) return null;
+  }
+
+  return H;
 }
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
 }
 
-function copyImage(image: RawImage): RawImage {
+function fallbackImage(image: RawImage, maxOutputEdge: number): RawImage {
+  if (Math.max(image.width, image.height) > maxOutputEdge) {
+    return downscaleImage(image, maxOutputEdge);
+  }
   return {
     width: image.width,
     height: image.height,
@@ -121,19 +141,20 @@ export function warpPerspective(
 
   // Guard degenerate quads cleanly by falling back to source image
   if (outW < 4 || outH < 4) {
-    return copyImage(image);
+    return fallbackImage(image, maxOutputEdge);
   }
 
   const longest = Math.max(outW, outH);
   if (longest > maxOutputEdge) {
     const scale = maxOutputEdge / longest;
-    outW = Math.max(1, Math.round(outW * scale));
-    outH = Math.max(1, Math.round(outH * scale));
+    const minEdge = maxOutputEdge >= 2 ? 2 : 1;
+    outW = Math.max(minEdge, Math.round(outW * scale));
+    outH = Math.max(minEdge, Math.round(outH * scale));
   }
 
   const H = computeInverseHomography(outW - 1, outH - 1, srcPx);
   if (!H) {
-    return copyImage(image);
+    return fallbackImage(image, maxOutputEdge);
   }
 
   const out = new Uint8ClampedArray(outW * outH * 4);
