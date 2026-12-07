@@ -1,0 +1,109 @@
+.aside {
+  background: var(--surface-rail);
+  border-top: 1px solid var(--border-hairline);
+  padding: 0.75rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+@container workbench (inline-size > 56rem) {
+  .aside {
+    inline-size: 16.5rem;
+    border-top: none;
+    border-left: 1px solid var(--border-hairline);
+    padding: 1rem;
+    overflow-y: auto;
+  }
+}
+
+.fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.legend {
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.radioGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.375rem;
+}
+
+@container workbench (inline-size > 56rem) {
+  .radioGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.radioLabel {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  font-size: 0.875rem;
+  cursor: pointer;
+  text-align: center;
+}
+
+.radioLabel:has(input:checked) {
+  border-color: var(--reg-cobalt);
+  background: var(--reg-cobalt-tint);
+  font-weight: 600;
+}
+
+.radioLabel:has(input:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.radioInput {
+  position: absolute;
+  opacity: 0;
+  inline-size: 1px;
+  block-size: 1px;
+}
+
+.sliderGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.sliderLabel {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.875rem;
+}
+
+.slider {
+  inline-size: 100%;
+  accent-color: var(--reg-cobalt);
+}
+
+.toolRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.toolBtn {
+  flex: 1 1 auto;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.375rem 0.625rem;
+  font-size: 0.875rem;
+}
