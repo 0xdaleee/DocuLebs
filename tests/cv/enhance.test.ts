@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEnhancePreset, applyLightenPreset } from '../../src/cv/enhance';
+import { applyEnhancePreset, applyLightenPreset, applyUnsharpMask } from '../../src/cv/enhance';
 import { applyFilter } from '../../src/cv/filters';
 import { generateFilterThumbnailsSync } from '../../src/cv/pipeline';
 import { FULL_QUAD, normalizeFilterPreset, type RawImage } from '../../src/cv/types';
@@ -159,5 +159,31 @@ describe('Pro Enhance CV pipeline (Review Focus #1 & #2)', () => {
       expect(thumbs[key].height).toBeLessThanOrEqual(144);
       expect(thumbs[key].data.length).toBe(thumbs[key].width * thumbs[key].height * 4);
     }
+  });
+
+  it('applyUnsharpMask sharpens high-contrast edges identically without altering flat or sub-threshold pixels', () => {
+    const w = 12;
+    const h = 12;
+    const src = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const v = x >= 6 ? 200 : 80;
+        const p = (y * w + x) * 4;
+        src[p] = v;
+        src[p + 1] = v;
+        src[p + 2] = v;
+        src[p + 3] = 255;
+      }
+    }
+
+    const out = applyUnsharpMask(src, w, h, 0.65, 6);
+    // Flat interior far from edge remains unchanged
+    expect(out[(5 * w + 1) * 4]).toBe(80);
+    expect(out[(5 * w + 10) * 4]).toBe(200);
+    // Dark side of step edge (x=5) gets pulled darker; bright side (x=6) gets pushed brighter
+    // At x=5, hBlur = (80+2*80+200)/4 = 110, vBlur = 110 -> diff = -30 -> 80 + 0.65*(-30) = 60.5 -> 61
+    // At x=6, hBlur = (80+2*200+200)/4 = 170, vBlur = 170 -> diff = +30 -> 200 + 0.65*(30) = 219.5 -> 220
+    expect(out[(5 * w + 5) * 4]).toBe(61);
+    expect(out[(5 * w + 6) * 4]).toBe(220);
   });
 });

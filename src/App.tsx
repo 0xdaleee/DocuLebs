@@ -199,6 +199,8 @@ function DocuLensWorkbench({
   // Auto-save coordination refs
   const stateRef = useRef(state);
   stateRef.current = state;
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
   const activePageIdsRef = useRef<Set<string>>(new Set());
   activePageIdsRef.current = new Set(state.pages.map((p) => p.id));
 
@@ -208,6 +210,7 @@ function DocuLensWorkbench({
   const saveSeqRef = useRef(0);
   const openSeqRef = useRef(0);
   const sessionEpochRef = useRef(0);
+  const savingDocIdsRef = useRef<Map<string, number>>(new Map());
   const docCreatedAtRef = useRef<Map<string, number>>(new Map());
   const persistedDocIdsRef = useRef<Set<string>>(new Set());
   const persistedBlobsRef = useRef<Map<string, Map<string, Blob>>>(new Map());
@@ -349,16 +352,26 @@ function DocuLensWorkbench({
       const previewBlobKey = `${p.id}:preview`;
       const thumbBlobKey = `${p.id}:thumb`;
 
-      if (!persisted || persisted.get(sourceBlobKey) !== p.sourceBlob) {
-        blobsToPut.set(sourceBlobKey, p.sourceBlob);
-      }
-      const previewToPersist = p.renderedPreviewBlob ?? p.previewSourceBlob;
-      if (previewToPersist && (!persisted || persisted.get(previewBlobKey) !== previewToPersist)) {
-        blobsToPut.set(previewBlobKey, previewToPersist);
-      }
-      const thumbToPersist = p.thumbBlob ?? p.renderedPreviewBlob ?? p.previewSourceBlob;
-      if (thumbToPersist && (!persisted || persisted.get(thumbBlobKey) !== thumbToPersist)) {
-        blobsToPut.set(thumbBlobKey, thumbToPersist);
+      if (p.status !== 'error') {
+        if (p.sourceBlob.size > 0 && (!persisted || persisted.get(sourceBlobKey) !== p.sourceBlob)) {
+          blobsToPut.set(sourceBlobKey, p.sourceBlob);
+        }
+        const previewToPersist = p.renderedPreviewBlob ?? p.previewSourceBlob;
+        if (
+          previewToPersist &&
+          previewToPersist.size > 0 &&
+          (!persisted || persisted.get(previewBlobKey) !== previewToPersist)
+        ) {
+          blobsToPut.set(previewBlobKey, previewToPersist);
+        }
+        const thumbToPersist = p.thumbBlob ?? p.renderedPreviewBlob ?? p.previewSourceBlob;
+        if (
+          thumbToPersist &&
+          thumbToPersist.size > 0 &&
+          (!persisted || persisted.get(thumbBlobKey) !== thumbToPersist)
+        ) {
+          blobsToPut.set(thumbBlobKey, thumbToPersist);
+        }
       }
 
       return {
@@ -374,6 +387,7 @@ function DocuLensWorkbench({
       };
     });
 
+    const firstHealthyMeta = pagesMeta.find((_, idx) => snapshot.pages[idx].status !== 'error');
     const doc: StoredDocument = {
       id: docId,
       title: snapshot.documentTitle.trim() || formatDefaultDocTitle(new Date(createdAt)),
@@ -381,7 +395,7 @@ function DocuLensWorkbench({
       createdAt,
       updatedAt: now,
       pageCount: pagesMeta.length,
-      coverBlobKey: pagesMeta[0]?.thumbBlobKey ?? null,
+      coverBlobKey: firstHealthyMeta?.thumbBlobKey ?? null,
       pages: pagesMeta,
     };
 
@@ -393,7 +407,9 @@ function DocuLensWorkbench({
       if (!repo || !storageAvailable || !snapshot.documentId || snapshot.pages.length === 0) {
         return Promise.resolve();
       }
+      const docId = snapshot.documentId;
       const saveSeq = ++saveSeqRef.current;
+      savingDocIdsRef.current.set(docId, (savingDocIdsRef.current.get(docId) ?? 0) + 1);
       dispatch({ type: 'SET_SAVE_STATUS', saveStatus: 'saving' });
 
       const run = async () => {
@@ -423,9 +439,13 @@ function DocuLensWorkbench({
           if (unmountedRef.current) return;
           if (saveSeq === saveSeqRef.current) {
             dispatch({ type: 'SET_SAVE_STATUS', saveStatus: 'saved' });
-            const usage = await getStorageUsage();
-            if (!unmountedRef.current) {
-              setStorageUsage(usage);
+            if (activeViewRef.current === 'library') {
+              await refreshLibrary();
+            } else {
+              const usage = await getStorageUsage();
+              if (!unmountedRef.current) {
+                setStorageUsage(usage);
+              }
             }
           }
         } catch (err) {
@@ -440,6 +460,13 @@ function DocuLensWorkbench({
               setAlertMessage('Could not save changes locally. Export this scan to keep a copy.');
             }
           }
+        } finally {
+          const remaining = (savingDocIdsRef.current.get(docId) ?? 1) - 1;
+          if (remaining <= 0) {
+            savingDocIdsRef.current.delete(docId);
+          } else {
+            savingDocIdsRef.current.set(docId, remaining);
+          }
         }
       };
 
@@ -447,7 +474,7 @@ function DocuLensWorkbench({
       saveChainRef.current = chained;
       return chained;
     },
-    [buildStoredDocumentPayload, dispatch, repo, storageAvailable],
+    [buildStoredDocumentPayload, dispatch, refreshLibrary, repo, storageAvailable],
   );
 
   // Auto-save effect reacting to structural (immediate) and continuous (350ms debounced) edits
@@ -464,15 +491,28 @@ function DocuLensWorkbench({
     }
 
     if (state.pages.length === 0) {
-      if (kind === 'immediate' && persistedDocIdsRef.current.has(state.documentId)) {
-        const docIdToDelete = state.documentId;
-        persistedDocIdsRef.current.delete(docIdToDelete);
-        persistedBlobsRef.current.delete(docIdToDelete);
-        const chained = saveChainRef.current.then(
-          () => repo.deleteDocument(docIdToDelete).catch(() => undefined),
-          () => repo.deleteDocument(docIdToDelete).catch(() => undefined),
-        );
+      const docIdToDelete = state.documentId;
+      const seq = ++saveSeqRef.current;
+      const hasInFlightSave = (savingDocIdsRef.current.get(docIdToDelete) ?? 0) > 0;
+      if (kind === 'immediate' && (persistedDocIdsRef.current.has(docIdToDelete) || hasInFlightSave)) {
+        const finalizeEmptyDelete = async () => {
+          if (persistedDocIdsRef.current.has(docIdToDelete)) {
+            persistedDocIdsRef.current.delete(docIdToDelete);
+            persistedBlobsRef.current.delete(docIdToDelete);
+            await repo.deleteDocument(docIdToDelete).catch(() => undefined);
+          }
+          if (!unmountedRef.current && seq === saveSeqRef.current) {
+            dispatch({ type: 'SET_SAVE_STATUS', saveStatus: 'idle' });
+            const usage = await getStorageUsage();
+            if (!unmountedRef.current) {
+              setStorageUsage(usage);
+            }
+          }
+        };
+        const chained = saveChainRef.current.then(finalizeEmptyDelete, finalizeEmptyDelete);
         saveChainRef.current = chained;
+      } else {
+        dispatch({ type: 'SET_SAVE_STATUS', saveStatus: 'idle' });
       }
       return;
     }
@@ -726,8 +766,8 @@ function DocuLensWorkbench({
         setAlertMessage(errors.join(' '));
       }
 
-      let activeDocId = stateRef.current.documentId;
-      let activeDocTitle = stateRef.current.documentTitle;
+      let batchDocId: string | null = null;
+      let batchDocTitle = '';
 
       for (const item of imported) {
         if (epoch !== sessionEpochRef.current || unmountedRef.current) break;
@@ -744,10 +784,12 @@ function DocuLensWorkbench({
           setAlertMessage('Auto-detect failed on one page. Adjust corners manually.');
         }
 
-        if (!activeDocId) {
-          activeDocId = createId('doc');
-          activeDocTitle = activeDocTitle || formatDefaultDocTitle();
-        }
+        const activeDocId: string =
+          stateRef.current.documentId ?? batchDocId ?? createId('doc');
+        const activeDocTitle: string =
+          stateRef.current.documentTitle || batchDocTitle || formatDefaultDocTitle();
+        batchDocId = activeDocId;
+        batchDocTitle = activeDocTitle;
         const newPage: PageRecord = {
           id,
           sourceBlob: item.sourceBlob,
@@ -786,16 +828,40 @@ function DocuLensWorkbench({
   );
 
   const handleAutoDetect = async () => {
-    if (!activePage) return;
+    const targetPage = stateRef.current.pages.find((p) => p.id === stateRef.current.activePageId);
+    if (!targetPage) return;
+    const epoch = sessionEpochRef.current;
+    const pageId = targetPage.id;
     try {
-      const raw = await rawLoader(activePage.previewSourceBlob);
+      const raw = await rawLoader(targetPage.previewSourceBlob);
+      if (
+        epoch !== sessionEpochRef.current ||
+        unmountedRef.current ||
+        !activePageIdsRef.current.has(pageId)
+      ) {
+        return;
+      }
       const detection = await ownedProcessor.detectCorners(raw);
+      if (
+        epoch !== sessionEpochRef.current ||
+        unmountedRef.current ||
+        !activePageIdsRef.current.has(pageId)
+      ) {
+        return;
+      }
       scheduleSave('debounced');
-      dispatch({ type: 'UPDATE_QUAD', pageId: activePage.id, quad: detection.quad });
+      dispatch({ type: 'UPDATE_QUAD', pageId, quad: detection.quad });
       setPoliteMessage(
         detection.usedFallback ? 'Reset corners to default margin.' : 'Document corners updated.',
       );
     } catch {
+      if (
+        epoch !== sessionEpochRef.current ||
+        unmountedRef.current ||
+        !activePageIdsRef.current.has(pageId)
+      ) {
+        return;
+      }
       setAlertMessage('Auto-detect failed. Adjust corners manually.');
     }
   };
@@ -814,11 +880,13 @@ function DocuLensWorkbench({
   };
 
   const handleRotatePage = (pageId: string) => {
-    const target = state.pages.find((p) => p.id === pageId);
+    const target = stateRef.current.pages.find((p) => p.id === pageId);
     if (!target) return;
     const nextRot = ((target.rotation + 90) % 360) as PageRecord['rotation'];
     enhanceAssetKeyRef.current.delete(pageId);
+    setIsComparing(false);
     scheduleSave('immediate');
+    dispatch({ type: 'SET_ORIGINAL_PREVIEW', pageId, originalUrl: null });
     dispatch({ type: 'ROTATE_PAGE', pageId, delta: 90 });
     void renderPagePreview({ ...target, rotation: nextRot });
   };
@@ -839,6 +907,8 @@ function DocuLensWorkbench({
     openSeqRef.current += 1;
     sessionEpochRef.current += 1;
     setCameraOpen(false);
+    setExportOpen(false);
+    setExportError(null);
     setIsComparing(false);
     await flushPendingSave();
     try {
@@ -866,6 +936,8 @@ function DocuLensWorkbench({
     enhanceAssetKeyRef.current.clear();
     enhanceSeqRef.current.clear();
     setCameraOpen(false);
+    setExportOpen(false);
+    setExportError(null);
     setIsComparing(false);
     dispatch({ type: 'RESET_SESSION' });
   }, [dispatch]);
@@ -898,7 +970,7 @@ function DocuLensWorkbench({
 
       for (const meta of loaded.doc.pages) {
         const sourceBlob = loaded.blobs.get(meta.sourceBlobKey);
-        if (!sourceBlob) {
+        if (!sourceBlob || sourceBlob.size === 0) {
           preparedPages.push({
             meta,
             sourceBlob: null,
@@ -909,8 +981,10 @@ function DocuLensWorkbench({
           continue;
         }
 
-        const renderedPreviewBlob = loaded.blobs.get(meta.previewBlobKey) ?? null;
-        const thumbBlob = loaded.blobs.get(meta.thumbBlobKey) ?? renderedPreviewBlob;
+        const rawPreview = loaded.blobs.get(meta.previewBlobKey) ?? null;
+        const renderedPreviewBlob = rawPreview && rawPreview.size > 0 ? rawPreview : null;
+        const rawThumb = loaded.blobs.get(meta.thumbBlobKey) ?? renderedPreviewBlob;
+        const thumbBlob = rawThumb && rawThumb.size > 0 ? rawThumb : null;
         const previewSourceBlob = await derivePreviewSourceBlob(
           sourceBlob,
           meta.sourceWidth,
@@ -935,7 +1009,7 @@ function DocuLensWorkbench({
       try {
         for (const item of preparedPages) {
           const { meta, sourceBlob, previewSourceBlob, renderedPreviewBlob, thumbBlob } = item;
-          if (!sourceBlob || !previewSourceBlob) {
+          if (!sourceBlob || sourceBlob.size === 0 || !previewSourceBlob || previewSourceBlob.size === 0) {
             pages.push({
               id: meta.id,
               sourceBlob: new Blob([], { type: 'image/jpeg' }),
@@ -1132,7 +1206,13 @@ function DocuLensWorkbench({
   }, [flushPendingPolite]);
 
   const handleExport = async (req: ExportRequest) => {
-    if (state.pages.length === 0 || isExportingRef.current) return;
+    const pages = stateRef.current.pages;
+    if (pages.length === 0 || isExportingRef.current) return;
+    if (pages.some((p) => p.status === 'error' || p.sourceBlob.size === 0)) {
+      setExportError('Remove or re-scan damaged pages before exporting.');
+      return;
+    }
+    const epoch = sessionEpochRef.current;
     isExportingRef.current = true;
     setIsExporting(true);
     setExportError(null);
@@ -1143,8 +1223,9 @@ function DocuLensWorkbench({
         req.format === 'png' ? 'image/png' : 'image/jpeg';
       const assets: ExportPageAsset[] = [];
 
-      for (const page of state.pages) {
+      for (const page of pages) {
         const fullRaw = await rawLoader(page.sourceBlob);
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
         const processed = await ownedProcessor.processPage({
           image: fullRaw,
           quad: page.quad,
@@ -1152,8 +1233,11 @@ function DocuLensWorkbench({
           filter: page.filter,
           maxOutputEdge: MAX_SOURCE_EDGE,
         });
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
         const blob = await blobEncoder(processed, targetMime, req.quality / 100);
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
         const bytes = await readBlobBytes(blob);
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
         assets.push({
           width: processed.width,
           height: processed.height,
@@ -1164,27 +1248,35 @@ function DocuLensWorkbench({
 
       if (req.format === 'pdf') {
         const { exportPdf, sanitizeFilename } = await import('./export/pdfExporter');
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
         const pdfBlob = await exportPdf(assets, { pageSize: req.pageSize });
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
         downloadBlob(pdfBlob, `${sanitizeFilename(req.filename)}.pdf`);
         pendingPoliteRef.current = 'PDF saved';
       } else {
         const { exportImages } = await import('./export/imageExporter');
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
         const imgResult = await exportImages(assets, {
           format: req.format,
           baseName: req.filename,
         });
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
         downloadBlob(imgResult.blob, imgResult.filename);
         pendingPoliteRef.current = req.format === 'png' ? 'PNG saved' : 'JPEG saved';
       }
 
+      if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
       dispatch({ type: 'MARK_EXPORTED' });
       setExportOpen(false);
     } catch {
+      if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
       pendingPoliteRef.current = null;
       setExportError('Export failed. Try lowering quality or exporting fewer pages.');
     } finally {
       isExportingRef.current = false;
-      setIsExporting(false);
+      if (!unmountedRef.current) {
+        setIsExporting(false);
+      }
     }
   };
 

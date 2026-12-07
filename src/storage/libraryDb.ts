@@ -87,6 +87,7 @@ export function formatDefaultDocTitle(date = new Date()): string {
 
 function collectBlobKeys(doc: StoredDocument): Set<string> {
   const keys = new Set<string>();
+  if (doc.coverBlobKey) keys.add(doc.coverBlobKey);
   for (const p of doc.pages) {
     keys.add(p.sourceBlobKey);
     keys.add(p.previewBlobKey);
@@ -117,7 +118,8 @@ export function createLibraryRepository(dbName = 'doculens-library'): LibraryRep
         return Promise.reject(new Error('IndexedDB unavailable'));
       }
       try {
-        dbPromise = openDB<DocuLensDbSchema>(dbName, 1, {
+        let openPromise: Promise<IDBPDatabase<DocuLensDbSchema>>;
+        openPromise = openDB<DocuLensDbSchema>(dbName, 1, {
           upgrade(db) {
             const docStore = db.createObjectStore('documents', { keyPath: 'id' });
             docStore.createIndex('byUpdatedAt', 'updatedAt');
@@ -125,9 +127,12 @@ export function createLibraryRepository(dbName = 'doculens-library'): LibraryRep
             db.createObjectStore('blobs', { keyPath: 'key' });
           },
         }).catch((err) => {
-          dbPromise = null;
+          if (dbPromise === openPromise) {
+            dbPromise = null;
+          }
           throw err;
         });
+        dbPromise = openPromise;
       } catch (err) {
         dbPromise = null;
         return Promise.reject(err);

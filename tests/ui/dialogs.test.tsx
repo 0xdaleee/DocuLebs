@@ -376,4 +376,126 @@ describe('ConfirmDialog & InputDialog (Review Focus #5)', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onInputClose).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores deferred programmatic close events across rapid open true->false->true, focuses initial InputDialog field, and skips Safari fallback when closedBy exists', () => {
+    const deferredDispatches: Array<() => void> = [];
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement, val?: string) {
+      if (val !== undefined) this.returnValue = val;
+      this.removeAttribute('open');
+      deferredDispatches.push(() => this.dispatchEvent(new Event('close')));
+    });
+
+    const onConfirmCancel = vi.fn();
+    const { rerender: rerenderConfirm } = render(
+      <ConfirmDialog
+        open={true}
+        title="Delete doc?"
+        message="Permanent."
+        confirmLabel="Delete"
+        destructive={true}
+        onCancel={onConfirmCancel}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const confirmDialog = screen.getByRole('dialog') as HTMLDialogElement;
+
+    // Rapid open: true -> false -> true before deferred 'close' arrives
+    rerenderConfirm(
+      <ConfirmDialog
+        open={false}
+        title="Delete doc?"
+        message="Permanent."
+        confirmLabel="Delete"
+        destructive={true}
+        onCancel={onConfirmCancel}
+        onConfirm={vi.fn()}
+      />,
+    );
+    rerenderConfirm(
+      <ConfirmDialog
+        open={true}
+        title="Delete doc?"
+        message="Permanent."
+        confirmLabel="Delete"
+        destructive={true}
+        onCancel={onConfirmCancel}
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    expect(deferredDispatches).toHaveLength(1);
+    deferredDispatches.shift()!();
+    expect(onConfirmCancel).not.toHaveBeenCalled();
+    expect(confirmDialog.returnValue).toBe('');
+
+    // Subsequent user Escape still triggers onCancel
+    confirmDialog.removeAttribute('open');
+    confirmDialog.dispatchEvent(new Event('close'));
+    expect(onConfirmCancel).toHaveBeenCalledTimes(1);
+
+    cleanup();
+
+    // Enable native closedBy support -> Safari pointer fallback must be skipped
+    Object.defineProperty(HTMLDialogElement.prototype, 'closedBy', {
+      configurable: true,
+      writable: true,
+      value: 'any',
+    });
+
+    const onInputClose = vi.fn();
+    const { rerender: rerenderInput } = render(
+      <InputDialog
+        open={true}
+        mode="text"
+        title="Rename"
+        label="Title"
+        initialValue="A"
+        submitLabel="Save"
+        onClose={onInputClose}
+        onSubmit={vi.fn()}
+      />,
+    );
+    const inputDialog = screen.getByRole('dialog') as HTMLDialogElement;
+    expect(document.activeElement).toBe(screen.getByLabelText('Title'));
+    mockDialogBounds(inputDialog);
+
+    // Outside pointer click should NOT invoke Safari fallback close when closedBy exists
+    firePointer(inputDialog, 'pointerDown', { clientX: 20, clientY: 20 });
+    firePointer(inputDialog, 'pointerUp', { clientX: 20, clientY: 20 });
+    expect(deferredDispatches).toHaveLength(0);
+    expect(onInputClose).not.toHaveBeenCalled();
+
+    // Rapid open: true -> false -> true with deferred 'close' on InputDialog
+    rerenderInput(
+      <InputDialog
+        open={false}
+        mode="folder-select"
+        title="Move"
+        label="Folder"
+        folders={[{ id: 'f1', name: 'Notes', createdAt: 1 }]}
+        submitLabel="Move"
+        onClose={onInputClose}
+        onSubmit={vi.fn()}
+      />,
+    );
+    rerenderInput(
+      <InputDialog
+        open={true}
+        mode="folder-select"
+        title="Move"
+        label="Folder"
+        folders={[{ id: 'f1', name: 'Notes', createdAt: 1 }]}
+        submitLabel="Move"
+        onClose={onInputClose}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    // Folder-select focuses <select> on open
+    expect(document.activeElement).toBe(screen.getByLabelText('Folder'));
+    expect(deferredDispatches).toHaveLength(1);
+    deferredDispatches.shift()!();
+    expect(onInputClose).not.toHaveBeenCalled();
+    expect(inputDialog.returnValue).toBe('');
+  });
 });

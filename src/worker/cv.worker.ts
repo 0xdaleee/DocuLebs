@@ -113,6 +113,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
         },
         transfers,
       );
+      return;
     }
   } catch (err) {
     workerScope.postMessage({

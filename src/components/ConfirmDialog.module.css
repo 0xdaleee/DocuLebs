@@ -40,7 +40,7 @@
 
 .destructiveBtn {
   background: var(--alert-crimson);
-  color: #FFFFFF;
+  color: var(--alert-crimson-ink);
   border: 1px solid var(--alert-crimson);
   border-radius: var(--radius-sm);
   padding: 0.5rem 1rem;

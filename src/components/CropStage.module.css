@@ -11,6 +11,13 @@
   overflow: hidden;
 }
 
+@container workbench (inline-size <= 56rem) {
+  .stage {
+    padding: 0.75rem;
+    min-block-size: 14rem;
+  }
+}
+
 .stageBounds {
   position: relative;
   inline-size: 100%;

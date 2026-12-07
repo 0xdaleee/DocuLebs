@@ -187,7 +187,6 @@ export function applyUnsharpMask(
 ): Uint8ClampedArray {
   const count = width * height;
   const hBlur = new Float32Array(count * 3);
-  const vBlur = new Float32Array(count * 3);
 
   for (let y = 0; y < height; y++) {
     const row = y * width;
@@ -204,27 +203,26 @@ export function applyUnsharpMask(
     }
   }
 
+  const out = new Uint8ClampedArray(data.length);
   for (let y = 0; y < height; y++) {
     const ym = Math.max(0, y - 1);
     const yp = Math.min(height - 1, y + 1);
+    const row = y * width;
+    const rowM = ym * width;
+    const rowP = yp * width;
     for (let x = 0; x < width; x++) {
-      const im = (ym * width + x) * 3;
-      const ic = (y * width + x) * 3;
-      const ip = (yp * width + x) * 3;
-      vBlur[ic] = (hBlur[im] + 2 * hBlur[ic] + hBlur[ip]) * 0.25;
-      vBlur[ic + 1] = (hBlur[im + 1] + 2 * hBlur[ic + 1] + hBlur[ip + 1]) * 0.25;
-      vBlur[ic + 2] = (hBlur[im + 2] + 2 * hBlur[ic + 2] + hBlur[ip + 2]) * 0.25;
+      const p = (row + x) * 4;
+      const im = (rowM + x) * 3;
+      const ic = (row + x) * 3;
+      const ip = (rowP + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        const blur = (hBlur[im + c] + 2 * hBlur[ic + c] + hBlur[ip + c]) * 0.25;
+        const orig = data[p + c];
+        const diff = orig - blur;
+        out[p + c] = Math.abs(diff) > threshold ? clampByte(orig + amount * diff) : orig;
+      }
+      out[p + 3] = 255;
     }
-  }
-
-  const out = new Uint8ClampedArray(data.length);
-  for (let i = 0, p = 0, b = 0; i < count; i++, p += 4, b += 3) {
-    for (let c = 0; c < 3; c++) {
-      const orig = data[p + c];
-      const diff = orig - vBlur[b + c];
-      out[p + c] = Math.abs(diff) > threshold ? clampByte(orig + amount * diff) : orig;
-    }
-    out[p + 3] = 255;
   }
   return out;
 }

@@ -570,13 +570,44 @@ describe('InspectorRail', () => {
     expect(screen.queryByRole('button', { name: 'Compare' })).toBeNull();
   });
 
-  it('enforces layout-stable choice card CSS without font-weight or padding shifts on :checked', () => {
+  it('enforces layout-stable choice card CSS, mobile overflow/scrollport padding guards, and defined tokens', () => {
     const css = readFileSync(resolve('src/components/InspectorRail.module.css'), 'utf8');
+    const cropCss = readFileSync(resolve('src/components/CropStage.module.css'), 'utf8');
+    const appCss = readFileSync(resolve('src/App.module.css'), 'utf8');
+    const tokensCss = readFileSync(resolve('src/styles/tokens.css'), 'utf8');
+
+    expect(css).toMatch(/\.aside\s*\{[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*100%/s);
+    expect(css).toMatch(/\.fieldset\s*\{[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*100%/s);
     expect(css).toMatch(/\.radioCard\s*\{[^}]*border:\s*2px\s+solid\s+var\(--border-control\)/s);
     expect(css).toContain('@container workbench (inline-size <= 56rem)');
+    expect(css).toMatch(
+      /@container\s+workbench\s*\(inline-size\s*<=\s*56rem\)[\s\S]*\.aside\s*\{[^}]*max-block-size:\s*40dvh;[^}]*overflow-y:\s*auto/s,
+    );
+    expect(css).toMatch(
+      /@container\s+workbench\s*\(inline-size\s*<=\s*56rem\)[\s\S]*\.radioGrid\s*\{[^}]*overflow-x:\s*auto;[^}]*max-inline-size:\s*100%;[^}]*padding:\s*0\.375rem;[^}]*scroll-padding-inline:\s*0\.375rem/s,
+    );
+    expect(css).toMatch(
+      /@container\s+workbench\s*\(inline-size\s*<=\s*56rem\)[\s\S]*\.radioCard\s*\{[^}]*flex:\s*0\s+0\s+4\.25rem/s,
+    );
     expect(css).toMatch(/\.radioCard:has\(input:checked\)/);
+    expect(css).toMatch(/\.radioCardSelected:hover/);
     expect(css).toMatch(/\.radioCard:has\(input:focus-visible\)/);
     expect(css).toMatch(/\.toolBtn\[aria-pressed='true'\]/);
+
+    expect(cropCss).toMatch(
+      /@container\s+workbench\s*\(inline-size\s*<=\s*56rem\)[\s\S]*\.stage\s*\{[^}]*padding:\s*0\.75rem;[^}]*min-block-size:\s*14rem/s,
+    );
+    expect(appCss).toMatch(/\.workbench\s*\{[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*100%/s);
+    expect(appCss).toMatch(/\.body\s*\{[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*100%/s);
+
+    const definedTokens = new Set(
+      Array.from(tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]),
+    );
+    for (const src of [css, cropCss, appCss]) {
+      for (const m of src.matchAll(/var\((--[a-z0-9-]+)\)/gi)) {
+        expect(definedTokens.has(m[1]), `Undefined CSS token ${m[1]}`).toBe(true);
+      }
+    }
 
     const checkedBlockMatch = css.match(/\.radioCard:has\(input:checked\)[^{]*\{([^}]*)\}/s);
     expect(checkedBlockMatch).not.toBeNull();
@@ -620,5 +651,23 @@ describe('CropStage before/after Compare mode', () => {
 
     expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:original');
     expect(screen.getByText('Original')).toBeInTheDocument();
+
+    // When originalPreviewUrl is null even with isComparing=true, falls back cleanly to processed previewUrl without Original badge
+    rerender(
+      <CropStage
+        sourceBlob={new Blob(['x'], { type: 'image/jpeg' })}
+        quad={FALLBACK_QUAD}
+        rotation={0}
+        mode="enhance"
+        previewUrl="blob:enhanced"
+        originalPreviewUrl={null}
+        isComparing={true}
+        onQuadChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:enhanced');
+    expect(screen.getByAltText('Processed document preview')).toBeInTheDocument();
+    expect(screen.queryByText('Original')).toBeNull();
   });
 });

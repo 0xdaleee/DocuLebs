@@ -77,6 +77,62 @@ describe('createLibraryRepository (Review Focus #3 & #4)', () => {
     await repo.close();
   });
 
+  it('collects standalone coverBlobKey on deleteDocument and guards dbPromise against stale open failures across close/reopen', async () => {
+    const dbName = `test-cover-and-race-${Math.random()}`;
+    const repo = createLibraryRepository(dbName);
+    const doc: StoredDocument = {
+      ...makeDoc('doc-cover', 'p-cover'),
+      coverBlobKey: 'custom:cover',
+    };
+    const blobs = makeBlobs('p-cover');
+    blobs.set('custom:cover', new Blob(['custom-cover'], { type: 'image/jpeg' }));
+
+    await repo.saveDocument(doc, blobs);
+    expect(await repo.countBlobs()).toBe(4);
+    await repo.deleteDocument('doc-cover');
+    expect(await repo.countBlobs()).toBe(0);
+    await repo.close();
+
+    // Simulate pending openDB rejection arriving AFTER close() + new openDB() started
+    const errorListeners: Array<() => void> = [];
+    const fakePendingReq = {
+      error: new DOMException('Stale open failed', 'AbortError'),
+      onerror: null as ((ev: Event) => void) | null,
+      onsuccess: null as ((ev: Event) => void) | null,
+      onupgradeneeded: null as ((ev: Event) => void) | null,
+      onblocked: null as ((ev: Event) => void) | null,
+      addEventListener(type: string, cb: () => void) {
+        if (type === 'error') errorListeners.push(cb);
+      },
+      removeEventListener() {},
+    };
+    const openSpy = vi
+      .spyOn(indexedDB, 'open')
+      .mockImplementationOnce(() => fakePendingReq as unknown as IDBOpenDBRequest);
+
+    const raceRepo = createLibraryRepository(`test-race-open-${Math.random()}`);
+    const firstCall = raceRepo.listDocuments();
+    // close() clears dbPromise synchronously before awaiting pending open
+    const closePromise = raceRepo.close();
+    // Reopen immediately -> stores openPromise2 in dbPromise
+    const secondCall = raceRepo.listDocuments();
+
+    // Now reject first openDB -> must NOT clear openPromise2 from dbPromise
+    const errEvt = new Event('error');
+    fakePendingReq.onerror?.(errEvt);
+    for (const cb of errorListeners) cb();
+
+    await expect(firstCall).rejects.toThrow();
+    await expect(closePromise).resolves.toBeUndefined();
+    await expect(secondCall).resolves.toEqual([]);
+
+    // A third call must reuse openPromise2 rather than calling indexedDB.open a 3rd time
+    await expect(raceRepo.countBlobs()).resolves.toBe(0);
+    expect(openSpy).toHaveBeenCalledTimes(2);
+    await raceRepo.close();
+    openSpy.mockRestore();
+  });
+
   it('deep-clones blobs with MIME type and byte fidelity on duplicateDocument so deleting the copy leaves original intact', async () => {
     const repo = createLibraryRepository(`test-dup-${Math.random()}`);
     const doc = makeDoc('doc-orig', 'p-orig');

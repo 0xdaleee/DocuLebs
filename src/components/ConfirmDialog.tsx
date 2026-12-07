@@ -11,6 +11,8 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
 }
 
+const PROGRAMMATIC_CLOSE_RETURN_VALUE = '__programmatic__';
+
 /** Native modal confirmation `<dialog>` that always focuses the safe Cancel action on open. */
 export function ConfirmDialog({
   open,
@@ -24,8 +26,6 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const onCancelRef = useRef(onCancel);
-  // Distinguishes parent-driven open={false} closes from user-initiated Cancel/Escape closes
-  const programmaticCloseRef = useRef(false);
   const titleId = useId();
 
   useEffect(() => {
@@ -36,13 +36,11 @@ export function ConfirmDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
-      programmaticCloseRef.current = false;
       dialog.showModal();
       // Always place initial focus on the safe Cancel action
       cancelBtnRef.current?.focus();
     } else if (!open && dialog.open) {
-      programmaticCloseRef.current = true;
-      dialog.close();
+      dialog.close(PROGRAMMATIC_CLOSE_RETURN_VALUE);
     }
   }, [open]);
 
@@ -50,11 +48,9 @@ export function ConfirmDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
     const handleClose = () => {
+      const wasProgrammatic = dialog.returnValue === PROGRAMMATIC_CLOSE_RETURN_VALUE;
       dialog.returnValue = '';
-      if (programmaticCloseRef.current) {
-        programmaticCloseRef.current = false;
-        return;
-      }
+      if (wasProgrammatic) return;
       onCancelRef.current();
     };
     dialog.addEventListener('close', handleClose);

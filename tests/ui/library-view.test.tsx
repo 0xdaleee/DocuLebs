@@ -276,7 +276,17 @@ describe('LibraryView', () => {
     expect(css).toMatch(/\.card:has\(\.cardTrigger:focus-visible\)/);
     expect(css).toMatch(/@media\s*\(hover:\s*none\)/);
     expect(css).toMatch(/font-variant-numeric:\s*tabular-nums/);
-    expect(css).toMatch(/\.folderDeleteBtn\s*\{[\s\S]*?opacity:\s*0\.65/);
+    expect(css).toMatch(/\.folderDeleteBtn\s*\{[^}]*color:\s*var\(--ink-muted\);[^}]*opacity:\s*1/s);
+    expect(css).toMatch(
+      /\.folderDeleteBtn:focus-visible\s*\{[^}]*color:\s*var\(--alert-crimson\);[^}]*border-color:\s*var\(--alert-crimson\)/s,
+    );
+    expect(css).not.toMatch(/\.cardFooter\s*\{[^}]*opacity:\s*0/s);
+    expect(css).toMatch(
+      /\.cardActionBtn\s*\{[^}]*border:\s*1px\s+solid\s+var\(--border-hairline\)[^}]*color:\s*var\(--ink-muted\)/s,
+    );
+    expect(css).toMatch(
+      /\.card:hover\s+\.cardActionBtn,\s*\.card:focus-within\s+\.cardActionBtn\s*\{[^}]*border-color:\s*var\(--border-control\)[^}]*color:\s*var\(--ink-primary\)/s,
+    );
     expect(css).toMatch(/\.folderItem:has\(>\s*\.folderBtn\)\s*\{[\s\S]*?padding-inline-end:/);
     expect(css).toMatch(/\.content\s*\{[\s\S]*?min-block-size:\s*0;[\s\S]*?overflow-y:\s*auto/);
     expect(css).toMatch(/@media\s*\(forced-colors:\s*active\)[\s\S]*?\.storageFill\s*\{[\s\S]*?forced-color-adjust:\s*none/);

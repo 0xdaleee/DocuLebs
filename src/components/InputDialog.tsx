@@ -16,6 +16,8 @@ interface InputDialogProps {
   onSubmit: (value: string) => void;
 }
 
+const PROGRAMMATIC_CLOSE_RETURN_VALUE = '__programmatic__';
+
 /** Native modal `<dialog>` supporting single-line text input or folder selection with Safari light-dismiss fallback. */
 export function InputDialog({
   open,
@@ -34,8 +36,6 @@ export function InputDialog({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const selectRef = useRef<HTMLSelectElement | null>(null);
   const onCloseRef = useRef(onClose);
-  // Distinguishes parent-driven open={false} closes from user-initiated Close/Cancel/Escape/backdrop closes
-  const programmaticCloseRef = useRef(false);
   const titleId = useId();
   const fieldId = useId();
   const errorId = useId();
@@ -58,13 +58,11 @@ export function InputDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
-      programmaticCloseRef.current = false;
       dialog.showModal();
       if (mode === 'text') inputRef.current?.focus();
       else selectRef.current?.focus();
     } else if (!open && dialog.open) {
-      programmaticCloseRef.current = true;
-      dialog.close();
+      dialog.close(PROGRAMMATIC_CLOSE_RETURN_VALUE);
     }
   }, [open, mode]);
 
@@ -72,11 +70,9 @@ export function InputDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
     const handleClose = () => {
+      const wasProgrammatic = dialog.returnValue === PROGRAMMATIC_CLOSE_RETURN_VALUE;
       dialog.returnValue = '';
-      if (programmaticCloseRef.current) {
-        programmaticCloseRef.current = false;
-        return;
-      }
+      if (wasProgrammatic) return;
       onCloseRef.current();
     };
     dialog.addEventListener('close', handleClose);

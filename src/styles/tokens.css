@@ -14,6 +14,7 @@
   --reg-cobalt-ink: #FFFFFF;
   --reg-cobalt-tint: color-mix(in oklab, #0E5CAD 12%, #FFFFFF);
   --alert-crimson: #B42318;
+  --alert-crimson-ink: #FFFFFF;
   --alert-surface: color-mix(in oklab, #B42318 10%, #FFFFFF);
 
   --target-size: 24px;
@@ -35,6 +36,7 @@
     --reg-cobalt-ink: #0B1522;
     --reg-cobalt-tint: color-mix(in oklab, #4D9BFF 18%, #222934);
     --alert-crimson: #F97066;
+    --alert-crimson-ink: #0B1522;
     --alert-surface: color-mix(in oklab, #F97066 16%, #222934);
   }
 }

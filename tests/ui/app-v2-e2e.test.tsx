@@ -889,4 +889,404 @@ describe('DocuLens v2 E2E integration (Smart Entry, Auto-Save, Compare, Library 
     // Second doc (alpha) must still have only 1 page (beta was aborted)
     expect(docs[0].pageCount).toBe(1);
   });
+
+  it('resets saveStatus to idle and disarms beforeunload when deleting the last page during a debounced save (both persisted and quota-failed)', async () => {
+    const user = userEvent.setup();
+    const repo = createLibraryRepository(`v2-empty-save-${Math.random()}`);
+    reposToClose.push(repo);
+    const pipeline = createMockPipeline();
+
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => pipeline.nextUrl()),
+    });
+
+    const { unmount } = render(
+      <DocuLensApp
+        libraryRepo={repo}
+        processor={pipeline.mockProcessor}
+        fileIngester={pipeline.mockIngester}
+        rawLoader={pipeline.mockRawLoader}
+        blobEncoder={pipeline.mockEncoder}
+        downloadBlob={pipeline.mockDownload}
+      />,
+    );
+
+    const fileInput = (await screen.findByLabelText('Choose photos')) as HTMLInputElement;
+    await user.upload(fileInput, new File(['p1'], 'single.jpg', { type: 'image/jpeg' }));
+    expect(await screen.findByText('Saved locally')).toBeInTheDocument();
+
+    // Trigger debounced save via title edit -> saveStatus enters 'saving' (beforeunload armed)
+    const titleInput = screen.getByLabelText('Document title');
+    await user.type(titleInput, 'X');
+    expect(screen.getByText('Saving...')).toBeInTheDocument();
+    const armedEvt = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    window.dispatchEvent(armedEvt);
+    expect(armedEvt.defaultPrevented).toBe(true);
+
+    // Delete the last page before debounce timer fires -> must delete doc, reset saveStatus='idle', disarm beforeunload
+    await user.click(screen.getByRole('button', { name: 'Delete page 1' }));
+    expect(await screen.findByText('Scan a document')).toBeInTheDocument();
+
+    await waitFor(async () => {
+      const unloadEvt = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+      window.dispatchEvent(unloadEvt);
+      expect(unloadEvt.defaultPrevented).toBe(false);
+      expect(await repo.listDocuments()).toHaveLength(0);
+    });
+
+    unmount();
+
+    // Also verify when persistence failed (QuotaExceededError -> saveStatus === 'error') and last page is deleted
+    const quotaRepo: LibraryRepository = {
+      listDocuments: vi.fn().mockResolvedValue([]),
+      getDocumentWithBlobs: vi.fn(),
+      saveDocument: vi.fn().mockRejectedValue(new DOMException('Full', 'QuotaExceededError')),
+      renameDocument: vi.fn(),
+      moveDocument: vi.fn(),
+      duplicateDocument: vi.fn(),
+      deleteDocument: vi.fn().mockResolvedValue(undefined),
+      listFolders: vi.fn().mockResolvedValue([]),
+      createFolder: vi.fn(),
+      renameFolder: vi.fn(),
+      deleteFolder: vi.fn(),
+      countBlobs: vi.fn().mockResolvedValue(0),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+
+    render(
+      <DocuLensApp
+        libraryRepo={quotaRepo}
+        processor={pipeline.mockProcessor}
+        fileIngester={pipeline.mockIngester}
+        rawLoader={pipeline.mockRawLoader}
+        blobEncoder={pipeline.mockEncoder}
+        downloadBlob={pipeline.mockDownload}
+      />,
+    );
+
+    await user.upload(
+      (await screen.findByLabelText('Choose photos')) as HTMLInputElement,
+      new File(['p1'], 'quota.jpg', { type: 'image/jpeg' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Device storage is full/i);
+    await user.type(screen.getByLabelText('Document title'), 'Y');
+    await user.click(screen.getByRole('button', { name: 'Delete page 1' }));
+    expect(await screen.findByText('Scan a document')).toBeInTheDocument();
+
+    const postDeleteUnload = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    window.dispatchEvent(postDeleteUnload);
+    expect(postDeleteUnload.defaultPrevented).toBe(false);
+  });
+
+  it('skips persisting 0-byte dummy blobs for damaged error pages, preserves diagnosis across reload, and blocks export with an actionable message', async () => {
+    const user = userEvent.setup();
+    const repo = createLibraryRepository(`v2-damaged-blobs-${Math.random()}`);
+    reposToClose.push(repo);
+    const pipeline = createMockPipeline();
+
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => pipeline.nextUrl()),
+    });
+
+    await repo.saveDocument(
+      {
+        id: 'doc-dmg',
+        title: 'Damaged Scan',
+        folderId: null,
+        createdAt: 1000,
+        updatedAt: 2000,
+        pageCount: 2,
+        coverBlobKey: 'p2:thumb',
+        pages: [
+          {
+            id: 'p1',
+            sourceBlobKey: 'p1:source',
+            previewBlobKey: 'p1:preview',
+            thumbBlobKey: 'p1:thumb',
+            sourceWidth: 400,
+            sourceHeight: 600,
+            quad: FALLBACK_QUAD,
+            rotation: 0,
+            filter: { preset: 'enhance', brightness: 0, contrast: 0 },
+          },
+          {
+            id: 'p2',
+            sourceBlobKey: 'p2:source',
+            previewBlobKey: 'p2:preview',
+            thumbBlobKey: 'p2:thumb',
+            sourceWidth: 400,
+            sourceHeight: 600,
+            quad: FALLBACK_QUAD,
+            rotation: 0,
+            filter: { preset: 'enhance', brightness: 0, contrast: 0 },
+          },
+        ],
+      },
+      new Map([
+        ['p2:source', new globalThis.Blob(['src-2'], { type: 'image/jpeg' })],
+        ['p2:preview', new globalThis.Blob(['prev-2'], { type: 'image/jpeg' })],
+        ['p2:thumb', new globalThis.Blob(['thumb-2'], { type: 'image/jpeg' })],
+      ]),
+    );
+
+    const saveSpy = vi.spyOn(repo, 'saveDocument');
+
+    const firstRender = render(
+      <DocuLensApp
+        libraryRepo={repo}
+        processor={pipeline.mockProcessor}
+        fileIngester={pipeline.mockIngester}
+        rawLoader={pipeline.mockRawLoader}
+        blobEncoder={pipeline.mockEncoder}
+        downloadBlob={pipeline.mockDownload}
+      />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Damaged Scan' }));
+    expect(
+      await screen.findByText('Saved image data is missing for this page. Delete or re-scan it.'),
+    ).toBeInTheDocument();
+
+    // 1. Export must fail early with actionable message without calling rawLoader/processPage for export
+    await user.click(screen.getByRole('button', { name: 'Save PDF' }));
+    await user.click(screen.getByRole('button', { name: 'Download' }));
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Remove or re-scan damaged pages before exporting.',
+    );
+    expect(pipeline.mockDownload).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    // 2. Trigger an edit & auto-save (e.g. rename title) while damaged page p1 is still in doc -> must NOT persist 0-byte dummy blobs for p1
+    const titleInput = screen.getByLabelText('Document title');
+    await user.type(titleInput, ' v2');
+    await waitFor(() => {
+      expect(screen.getByText('Saved locally')).toBeInTheDocument();
+      expect(saveSpy).toHaveBeenCalled();
+    });
+    const lastPutMap = saveSpy.mock.calls[saveSpy.mock.calls.length - 1][1];
+    expect(lastPutMap.has('p1:source')).toBe(false);
+    expect(lastPutMap.has('p1:preview')).toBe(false);
+    expect(lastPutMap.has('p1:thumb')).toBe(false);
+    const loadedAfterSave = await repo.getDocumentWithBlobs('doc-dmg');
+    expect(loadedAfterSave?.blobs.has('p1:source')).toBe(false);
+
+    // 3. Reload app and reopen doc -> page 1 must STILL show missing blob error (even if a 0-byte blob were in DB)
+    firstRender.unmount();
+    render(
+      <DocuLensApp
+        libraryRepo={repo}
+        processor={pipeline.mockProcessor}
+        fileIngester={pipeline.mockIngester}
+        rawLoader={pipeline.mockRawLoader}
+        blobEncoder={pipeline.mockEncoder}
+        downloadBlob={pipeline.mockDownload}
+      />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Damaged Scan v2' }));
+    expect(
+      await screen.findByText('Saved image data is missing for this page. Delete or re-scan it.'),
+    ).toBeInTheDocument();
+  });
+
+  it('exits Compare, clears stale original preview, and passes fresh rotation when clicking Rotate 90° while comparing', async () => {
+    const user = userEvent.setup();
+    const repo = createLibraryRepository(`v2-rotate-compare-${Math.random()}`);
+    reposToClose.push(repo);
+    const pipeline = createMockPipeline();
+
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((blob: Blob) =>
+        blob.size === TINY_PNG.length + 4
+          ? `blob:original-${pipeline.nextUrl()}`
+          : `blob:enhanced-${pipeline.nextUrl()}`,
+      ),
+    });
+
+    render(
+      <DocuLensApp
+        libraryRepo={repo}
+        processor={pipeline.mockProcessor}
+        fileIngester={pipeline.mockIngester}
+        rawLoader={pipeline.mockRawLoader}
+        blobEncoder={pipeline.mockEncoder}
+        downloadBlob={pipeline.mockDownload}
+      />,
+    );
+
+    await user.upload(
+      (await screen.findByLabelText('Choose photos')) as HTMLInputElement,
+      new File(['p1'], 'rot.jpg', { type: 'image/jpeg' }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Apply crop' }));
+
+    const compareBtn = await screen.findByRole('button', { name: 'Compare' });
+    await waitFor(() => {
+      expect(pipeline.mockProcessor.processPage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filter: { preset: 'original', brightness: 0, contrast: 0 },
+          rotation: 0,
+        }),
+        expect.objectContaining({ cancelKey: expect.stringMatching(/^orig:/) }),
+      );
+    });
+
+    await user.click(compareBtn);
+    expect(compareBtn).toHaveAttribute('aria-pressed', 'true');
+    const origBeforeRotate = (await screen.findByAltText('Original warped document preview')).getAttribute('src');
+
+    // Rotate 90° while comparing -> must exit Compare, clear stale original URL, and re-render original & preview at rotation=90
+    await user.click(screen.getByRole('button', { name: 'Rotate 90°' }));
+
+    expect(compareBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByAltText('Original warped document preview')).toBeNull();
+
+    await waitFor(() => {
+      expect(pipeline.mockProcessor.processPage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filter: { preset: 'original', brightness: 0, contrast: 0 },
+          rotation: 90,
+        }),
+        expect.objectContaining({ cancelKey: expect.stringMatching(/^orig:/) }),
+      );
+    });
+
+    await user.click(compareBtn);
+    const origAfterRotate = (await screen.findByAltText('Original warped document preview')).getAttribute('src');
+    expect(origAfterRotate).not.toBe(origBeforeRotate);
+  });
+
+  it('guards handleAutoDetect and handleExport across navigation/reset and refreshes Library covers when background save finishes after ← Library', async () => {
+    const user = userEvent.setup();
+    const repo = createLibraryRepository(`v2-async-guards-${Math.random()}`);
+    reposToClose.push(repo);
+    const pipeline = createMockPipeline();
+
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => pipeline.nextUrl()),
+    });
+
+    let blockDetect = false;
+    let resolveDetect!: (val: {
+      quad: typeof FALLBACK_QUAD;
+      confidence: number;
+      usedFallback: boolean;
+    }) => void;
+    vi.spyOn(pipeline.mockProcessor, 'detectCorners').mockImplementation(() => {
+      if (blockDetect) {
+        blockDetect = false;
+        return new Promise((resolve) => {
+          resolveDetect = resolve;
+        });
+      }
+      return Promise.resolve({ quad: FALLBACK_QUAD, confidence: 0.9, usedFallback: false });
+    });
+
+    let blockRender = false;
+    let resolveRender!: (img: RawImage) => void;
+    const origProcessPage = pipeline.mockProcessor.processPage;
+    vi.spyOn(pipeline.mockProcessor, 'processPage').mockImplementation((params, opts) => {
+      if (blockRender && !opts?.cancelKey?.startsWith('orig:')) {
+        blockRender = false;
+        return new Promise((resolve) => {
+          resolveRender = resolve;
+        });
+      }
+      return origProcessPage(params, opts);
+    });
+
+    render(
+      <DocuLensApp
+        libraryRepo={repo}
+        processor={pipeline.mockProcessor}
+        fileIngester={pipeline.mockIngester}
+        rawLoader={pipeline.mockRawLoader}
+        blobEncoder={pipeline.mockEncoder}
+        downloadBlob={pipeline.mockDownload}
+      />,
+    );
+
+    await user.upload(
+      (await screen.findByLabelText('Choose photos')) as HTMLInputElement,
+      new File(['p1'], 'guard.jpg', { type: 'image/jpeg' }),
+    );
+    expect(await screen.findByText('Saved locally')).toBeInTheDocument();
+
+    // 1. Trigger Auto-detect with pending detectCorners, then click ← Library -> stale detectCorners must NOT announce or save
+    blockDetect = true;
+    await user.click(screen.getByRole('button', { name: 'Auto-detect' }));
+    await waitFor(() => {
+      expect(pipeline.mockProcessor.detectCorners).toHaveBeenCalledTimes(2);
+    });
+
+    await user.click(screen.getByRole('button', { name: '← Library' }));
+    expect(await screen.findByRole('button', { name: 'New scan' })).toBeInTheDocument();
+
+    await act(async () => {
+      resolveDetect({ quad: FALLBACK_QUAD, confidence: 0.9, usedFallback: false });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Document corners updated.')).toBeNull();
+
+    // 2. Open doc, trigger Rotate 90° with slow render, click ← Library mid-render, then finish render -> background save refreshes Library cover
+    await user.click(screen.getByRole('button', { name: /^Scan /i }));
+    await user.click(await screen.findByRole('button', { name: 'Edit crop' }));
+
+    const refreshSpy = vi.spyOn(repo, 'listDocuments');
+    blockRender = true;
+    await user.click(screen.getByRole('button', { name: 'Rotate 90°' }));
+    await user.click(screen.getByRole('button', { name: '← Library' }));
+    expect(await screen.findByRole('button', { name: 'New scan' })).toBeInTheDocument();
+    const callsBeforeRenderFinishes = refreshSpy.mock.calls.length;
+
+    await act(async () => {
+      resolveRender({
+        width: 40,
+        height: 60,
+        data: new Uint8ClampedArray(40 * 60 * 4).fill(245),
+      });
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    await waitFor(() => {
+      expect(refreshSpy.mock.calls.length).toBeGreaterThan(callsBeforeRenderFinishes);
+    });
+
+    // 3. Reopen doc, start Export with slow MAX_SOURCE_EDGE processPage, trigger Reset/Back before completion -> must NOT downloadBlob
+    await user.click(screen.getByRole('button', { name: /^Scan /i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save PDF' })).toBeEnabled());
+
+    blockRender = true;
+    await user.click(screen.getByRole('button', { name: 'Save PDF' }));
+    await user.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => {
+      expect(pipeline.mockProcessor.processPage).toHaveBeenCalledWith(
+        expect.objectContaining({ maxOutputEdge: MAX_SOURCE_EDGE }),
+      );
+    });
+
+    // Click ← Library programmatically (simulate session change while export is awaiting)
+    fireEvent.click(screen.getByRole('button', { name: '← Library' }));
+    expect(await screen.findByRole('button', { name: 'New scan' })).toBeInTheDocument();
+
+    await act(async () => {
+      resolveRender({
+        width: 1,
+        height: 1,
+        data: new Uint8ClampedArray(4).fill(255),
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(pipeline.mockDownload).not.toHaveBeenCalled();
+  });
 });
