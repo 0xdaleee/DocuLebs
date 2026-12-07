@@ -17,6 +17,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-block-size: var(--target-size);
+  min-inline-size: var(--target-size);
   background: var(--surface-elevated);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);

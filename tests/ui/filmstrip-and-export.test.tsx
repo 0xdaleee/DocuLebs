@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -84,6 +86,53 @@ describe('SessionFilmstrip', () => {
 
     await user.click(screen.getByRole('button', { name: 'Delete page 1' }));
     expect(onDeletePage).toHaveBeenCalledWith('p1');
+  });
+
+  it('ignores empty or non-numeric drag data on drop and reorders only valid page indices', () => {
+    const onMovePage = vi.fn();
+
+    render(
+      <SessionFilmstrip
+        pages={[makePage('p1'), makePage('p2')]}
+        activePageId="p1"
+        onSelectPage={vi.fn()}
+        onMovePage={onMovePage}
+        onRotatePage={vi.fn()}
+        onDeletePage={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onOpenCamera={vi.fn()}
+      />,
+    );
+
+    const page2Card = screen.getByRole('button', { name: 'Select Page 2' }).closest('li');
+    expect(page2Card).not.toBeNull();
+
+    for (const badValue of ['', '   ', 'not-a-number', '-1', '99']) {
+      fireEvent.drop(page2Card!, {
+        dataTransfer: {
+          getData: () => badValue,
+        },
+      });
+    }
+    expect(onMovePage).not.toHaveBeenCalled();
+
+    fireEvent.drop(page2Card!, {
+      dataTransfer: {
+        getData: () => '0',
+      },
+    });
+    expect(onMovePage).toHaveBeenCalledTimes(1);
+    expect(onMovePage).toHaveBeenCalledWith(0, 1);
+  });
+
+  it('enforces --target-size touch targets and keyboard focus ring on .addBtn', () => {
+    const css = readFileSync(
+      resolve(process.cwd(), 'src/components/SessionFilmstrip.module.css'),
+      'utf8',
+    );
+    expect(css).toMatch(/\.addBtn\s*\{[^}]*min-block-size:\s*var\(--target-size\)/s);
+    expect(css).toMatch(/\.addBtn\s*\{[^}]*min-inline-size:\s*var\(--target-size\)/s);
+    expect(css).toMatch(/\.addBtn:has\(\+\s*\.hiddenInput:focus-visible\)\s*\{[^}]*outline:\s*var\(--focus-ring\)/s);
   });
 });
 

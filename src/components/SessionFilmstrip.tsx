@@ -63,8 +63,10 @@ export function SessionFilmstrip({
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                const from = Number(e.dataTransfer.getData('text/plain'));
-                if (Number.isInteger(from) && from !== index) {
+                const raw = e.dataTransfer.getData('text/plain').trim();
+                if (raw === '' || !/^\d+$/.test(raw)) return;
+                const from = Number(raw);
+                if (from >= 0 && from < pages.length && from !== index) {
                   onMovePage(from, index);
                 }
               }}
