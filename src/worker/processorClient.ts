@@ -1,0 +1,155 @@
+import {
+  ProcessingCancelledError,
+  type CornerDetectionResult,
+  type DocumentProcessor,
+  type ProcessPageOptions,
+  type ProcessPageParams,
+  type RawImage,
+} from '../cv/types';
+
+export interface WorkerLike {
+  onmessage: ((ev: MessageEvent) => void) | null;
+  onerror: ((ev: ErrorEvent) => void) | null;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+  terminate(): void;
+}
+
+interface PendingJob {
+  resolve: (value: unknown) => void;
+  reject: (reason?: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
+  cancelKey?: string;
+}
+
+function defaultWorkerFactory(): WorkerLike {
+  return new Worker(new URL('./cv.worker.ts', import.meta.url), { type: 'module' });
+}
+
+export function createWorkerProcessor(
+  factory: () => WorkerLike = defaultWorkerFactory,
+  timeoutMs = 15_000,
+): DocumentProcessor {
+  let worker: WorkerLike | null = null;
+  let seq = 0;
+  let restartCount = 0;
+  const pending = new Map<string, PendingJob>();
+  const latestByCancelKey = new Map<string, string>();
+
+  function rejectAll(error: Error): void {
+    for (const [, job] of pending) {
+      clearTimeout(job.timer);
+      job.reject(error);
+    }
+    pending.clear();
+  }
+
+  function ensureWorker(): WorkerLike {
+    if (worker) return worker;
+    const w = factory();
+    w.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data as { id: string; ok: boolean; result?: unknown; error?: string };
+      const job = pending.get(msg.id);
+      if (!job) return;
+      clearTimeout(job.timer);
+      pending.delete(msg.id);
+
+      if (job.cancelKey && latestByCancelKey.get(job.cancelKey) !== msg.id) {
+        job.reject(new ProcessingCancelledError(msg.id));
+        return;
+      }
+
+      if (!msg.ok) {
+        job.reject(new Error(msg.error ?? 'Worker processing error'));
+        return;
+      }
+      job.resolve(msg.result);
+    };
+
+    w.onerror = (ev: ErrorEvent) => {
+      w.terminate();
+      worker = null;
+      rejectAll(new Error(`Worker crashed: ${ev.message || 'unknown error'}`));
+      if (restartCount < 1) {
+        restartCount++;
+      }
+    };
+
+    worker = w;
+    return w;
+  }
+
+  function send<T>(payload: Record<string, unknown>, transfer: Transferable[], cancelKey?: string): Promise<T> {
+    const id = `job-${++seq}`;
+    if (cancelKey) {
+      const prevId = latestByCancelKey.get(cancelKey);
+      if (prevId && pending.has(prevId)) {
+        const prev = pending.get(prevId)!;
+        clearTimeout(prev.timer);
+        pending.delete(prevId);
+        prev.reject(new ProcessingCancelledError(prevId));
+      }
+      latestByCancelKey.set(cancelKey, id);
+    }
+
+    const activeWorker = ensureWorker();
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`Processing timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      pending.set(id, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+        timer,
+        cancelKey,
+      });
+      activeWorker.postMessage({ ...payload, id }, transfer);
+    });
+  }
+
+  return {
+    async detectCorners(image: RawImage): Promise<CornerDetectionResult> {
+      // Clone buffer so caller retains ownership of its own Uint8ClampedArray
+      const copy = new Uint8ClampedArray(image.data);
+      return send<CornerDetectionResult>(
+        {
+          type: 'detectCorners',
+          width: image.width,
+          height: image.height,
+          buffer: copy.buffer,
+        },
+        [copy.buffer],
+      );
+    },
+
+    async processPage(params: ProcessPageParams, options?: ProcessPageOptions): Promise<RawImage> {
+      const copy = new Uint8ClampedArray(params.image.data);
+      const res = await send<{ width: number; height: number; buffer: ArrayBuffer }>(
+        {
+          type: 'processPage',
+          width: params.image.width,
+          height: params.image.height,
+          buffer: copy.buffer,
+          quad: params.quad,
+          rotation: params.rotation,
+          filter: params.filter,
+          maxOutputEdge: params.maxOutputEdge,
+        },
+        [copy.buffer],
+        options?.cancelKey,
+      );
+      return {
+        width: res.width,
+        height: res.height,
+        data: new Uint8ClampedArray(res.buffer),
+      };
+    },
+
+    dispose(): void {
+      rejectAll(new Error('Processor disposed'));
+      worker?.terminate();
+      worker = null;
+    },
+  };
+}

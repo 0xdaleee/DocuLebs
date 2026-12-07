@@ -1,0 +1,74 @@
+import { detectCorners } from '../cv/detectCorners';
+import { processPageSync } from '../cv/pipeline';
+import type { FilterSettings, Quad, Rotation } from '../cv/types';
+
+export type WorkerRequest =
+  | {
+      id: string;
+      type: 'detectCorners';
+      width: number;
+      height: number;
+      buffer: ArrayBuffer;
+    }
+  | {
+      id: string;
+      type: 'processPage';
+      width: number;
+      height: number;
+      buffer: ArrayBuffer;
+      quad: Quad;
+      rotation: Rotation;
+      filter: FilterSettings;
+      maxOutputEdge: number;
+    };
+
+interface WorkerGlobalLike {
+  onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+}
+
+const workerScope = globalThis as unknown as WorkerGlobalLike;
+
+workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
+  const req = event.data;
+  try {
+    if (req.type === 'detectCorners') {
+      const result = detectCorners({
+        width: req.width,
+        height: req.height,
+        data: new Uint8ClampedArray(req.buffer),
+      });
+      workerScope.postMessage({ id: req.id, ok: true, result });
+      return;
+    }
+
+    if (req.type === 'processPage') {
+      const output = processPageSync({
+        image: {
+          width: req.width,
+          height: req.height,
+          data: new Uint8ClampedArray(req.buffer),
+        },
+        quad: req.quad,
+        rotation: req.rotation,
+        filter: req.filter,
+        maxOutputEdge: req.maxOutputEdge,
+      });
+      const outBuffer = output.data.buffer;
+      workerScope.postMessage(
+        {
+          id: req.id,
+          ok: true,
+          result: { width: output.width, height: output.height, buffer: outBuffer },
+        },
+        [outBuffer],
+      );
+    }
+  } catch (err) {
+    workerScope.postMessage({
+      id: req.id,
+      ok: false,
+      error: err instanceof Error ? err.message : 'Processing failed in worker',
+    });
+  }
+};
