@@ -1,0 +1,227 @@
+import 'fake-indexeddb/auto';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_FILTER_SETTINGS,
+  FALLBACK_QUAD,
+  type FilterPreset,
+} from '../../src/cv/types';
+import {
+  createLibraryRepository,
+  formatDefaultDocTitle,
+  type StoredDocument,
+} from '../../src/storage/libraryDb';
+import { formatBytes, getStorageUsage } from '../../src/storage/storageEstimate';
+
+function makePage(pageId: string, preset: FilterPreset = DEFAULT_FILTER_SETTINGS.preset) {
+  return {
+    id: pageId,
+    sourceBlobKey: `${pageId}:source`,
+    previewBlobKey: `${pageId}:preview`,
+    thumbBlobKey: `${pageId}:thumb`,
+    sourceWidth: 800,
+    sourceHeight: 1000,
+    quad: FALLBACK_QUAD,
+    rotation: 0 as const,
+    filter: { ...DEFAULT_FILTER_SETTINGS, preset },
+  };
+}
+
+function makeDoc(id: string, pageId: string, folderId: string | null = null): StoredDocument {
+  return {
+    id,
+    title: `Doc ${id}`,
+    folderId,
+    createdAt: 1000,
+    updatedAt: 2000,
+    pageCount: 1,
+    coverBlobKey: `${pageId}:thumb`,
+    pages: [makePage(pageId)],
+  };
+}
+
+function makeBlobs(pageId: string, prefix = pageId): Map<string, Blob> {
+  return new Map<string, Blob>([
+    [`${pageId}:source`, new Blob([`${prefix}-source`], { type: 'image/jpeg' })],
+    [`${pageId}:preview`, new Blob([`${prefix}-preview`], { type: 'image/jpeg' })],
+    [`${pageId}:thumb`, new Blob([`${prefix}-thumb`], { type: 'image/jpeg' })],
+  ]);
+}
+
+describe('createLibraryRepository (Review Focus #3 & #4)', () => {
+  it('saves, lists with cover thumbnails only, loads full blobs, and cascades delete with zero orphan blobs', async () => {
+    const repo = createLibraryRepository(`test-db-${Math.random()}`);
+    const doc = makeDoc('doc-1', 'p-1');
+    const blobs = makeBlobs('p-1');
+
+    await repo.saveDocument(doc, blobs);
+
+    const summaries = await repo.listDocuments();
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].title).toBe('Doc doc-1');
+    expect(summaries[0].coverBlob).not.toBeNull();
+
+    const loaded = await repo.getDocumentWithBlobs('doc-1');
+    expect(loaded?.doc.pages).toHaveLength(1);
+    expect(loaded?.blobs.get('p-1:source')).toBeDefined();
+
+    await repo.deleteDocument('doc-1');
+    expect(await repo.listDocuments()).toHaveLength(0);
+    expect(await repo.countBlobs()).toBe(0);
+    await repo.close();
+  });
+
+  it('deep-clones blobs on duplicateDocument so deleting the copy leaves original intact', async () => {
+    const repo = createLibraryRepository(`test-dup-${Math.random()}`);
+    const doc = makeDoc('doc-orig', 'p-orig');
+    await repo.saveDocument(doc, makeBlobs('p-orig', 'orig'));
+
+    const copy = await repo.duplicateDocument('doc-orig');
+    expect(copy.title).toBe('Doc doc-orig (copy)');
+    expect(copy.id).not.toBe('doc-orig');
+    expect(await repo.countBlobs()).toBe(6);
+
+    await repo.deleteDocument(copy.id);
+    expect(await repo.countBlobs()).toBe(3);
+    const orig = await repo.getDocumentWithBlobs('doc-orig');
+    expect(orig?.blobs.get('p-orig:source')).toBeDefined();
+    await expect(repo.duplicateDocument('does-not-exist')).rejects.toThrow(/Document not found/i);
+    await repo.close();
+  });
+
+  it('deletes removed page orphaned blobs atomically when saving a document after removing a page', async () => {
+    const repo = createLibraryRepository(`test-orphan-${Math.random()}`);
+    const twoPageDoc: StoredDocument = {
+      id: 'doc-two',
+      title: 'Two Pages',
+      folderId: null,
+      createdAt: 1000,
+      updatedAt: 2000,
+      pageCount: 2,
+      coverBlobKey: 'p-a:thumb',
+      pages: [makePage('p-a'), makePage('p-b')],
+    };
+    const allBlobs = new Map([...makeBlobs('p-a'), ...makeBlobs('p-b')]);
+
+    await repo.saveDocument(twoPageDoc, allBlobs);
+    expect(await repo.countBlobs()).toBe(6);
+
+    const updatedDoc: StoredDocument = {
+      ...twoPageDoc,
+      updatedAt: 3000,
+      pageCount: 1,
+      pages: [twoPageDoc.pages[0]],
+    };
+    await repo.saveDocument(updatedDoc, new Map());
+
+    expect(await repo.countBlobs()).toBe(3);
+    const loaded = await repo.getDocumentWithBlobs('doc-two');
+    expect(loaded?.doc.pages).toHaveLength(1);
+    expect(loaded?.blobs.has('p-a:source')).toBe(true);
+    expect(loaded?.blobs.has('p-b:source')).toBe(false);
+    await repo.close();
+  });
+
+  it('enforces case-insensitive unique folders and moves documents to Unfiled on deleteFolder', async () => {
+    const repo = createLibraryRepository(`test-folder-${Math.random()}`);
+    const folder = await repo.createFolder('Calculus');
+    await expect(repo.createFolder('calculus')).rejects.toThrow(/already exists/i);
+    await expect(repo.createFolder('   ')).rejects.toThrow(/Enter a folder name/i);
+
+    await repo.saveDocument(makeDoc('d1', 'p1', folder.id), new Map());
+    await repo.deleteFolder(folder.id);
+
+    const docs = await repo.listDocuments();
+    expect(docs).toHaveLength(1);
+    expect(docs[0].folderId).toBeNull();
+    expect(await repo.listFolders()).toHaveLength(0);
+    await repo.close();
+  });
+
+  it('supports renameDocument, moveDocument, and renameFolder with duplicate/empty validation', async () => {
+    const repo = createLibraryRepository(`test-rename-move-${Math.random()}`);
+    const receipts = await repo.createFolder('Receipts');
+    const taxes = await repo.createFolder('Taxes');
+    await repo.saveDocument(makeDoc('d-rm', 'p-rm', null), makeBlobs('p-rm'));
+
+    await expect(repo.renameDocument('d-rm', '   ')).rejects.toThrow(/Enter a document title/i);
+    await repo.renameDocument('d-rm', '  Quarterly Receipt  ');
+    await repo.moveDocument('d-rm', receipts.id);
+
+    let loaded = await repo.getDocumentWithBlobs('d-rm');
+    expect(loaded?.doc.title).toBe('Quarterly Receipt');
+    expect(loaded?.doc.folderId).toBe(receipts.id);
+
+    await repo.moveDocument('d-rm', null);
+    loaded = await repo.getDocumentWithBlobs('d-rm');
+    expect(loaded?.doc.folderId).toBeNull();
+
+    await expect(repo.renameFolder(receipts.id, '  ')).rejects.toThrow(/Enter a folder name/i);
+    await expect(repo.renameFolder(receipts.id, 'TAXES')).rejects.toThrow(/already exists/i);
+    await repo.renameFolder(receipts.id, 'receipts');
+    await repo.renameFolder(taxes.id, 'Tax 2026');
+
+    const folders = await repo.listFolders();
+    expect(folders.map((f) => f.name)).toEqual(['receipts', 'Tax 2026']);
+    await repo.close();
+  });
+
+  it('normalizes legacy magic filter preset to enhance on save and load', async () => {
+    const repo = createLibraryRepository(`test-legacy-${Math.random()}`);
+    const doc = makeDoc('doc-legacy', 'p-legacy');
+    doc.pages[0].filter.preset = 'magic' as unknown as FilterPreset;
+
+    await repo.saveDocument(doc, makeBlobs('p-legacy'));
+
+    const summaries = await repo.listDocuments();
+    expect(summaries[0].pages[0].filter.preset).toBe('enhance');
+
+    const loaded = await repo.getDocumentWithBlobs('doc-legacy');
+    expect(loaded?.doc.pages[0].filter.preset).toBe('enhance');
+    await repo.close();
+  });
+
+  it('rejects cleanly when indexedDB is undefined', async () => {
+    vi.stubGlobal('indexedDB', undefined);
+    try {
+      const repo = createLibraryRepository(`test-unavail-${Math.random()}`);
+      await expect(repo.listDocuments()).rejects.toThrow(/IndexedDB unavailable/i);
+      await expect(repo.createFolder('Notes')).rejects.toThrow(/IndexedDB unavailable/i);
+      await repo.close();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('formats default document titles and storage byte usage readably', async () => {
+    expect(formatDefaultDocTitle(new Date(2026, 2, 5, 9, 4))).toBe('Scan 2026-03-05 09:04');
+
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(1536)).toBe('1.5 KB');
+    expect(formatBytes(14.2 * 1024 * 1024)).toBe('14.2 MB');
+    expect(formatBytes(2.5 * 1024 * 1024 * 1024)).toBe('2.50 GB');
+    expect(formatBytes(-1)).toBe('0 B');
+
+    vi.stubGlobal('navigator', {
+      storage: {
+        estimate: vi.fn().mockResolvedValue({ usage: 1536, quota: 1024 * 1024 }),
+      },
+    });
+    try {
+      const info = await getStorageUsage();
+      expect(info).toEqual({
+        usageBytes: 1536,
+        quotaBytes: 1024 * 1024,
+        formatted: '1.5 KB stored on this device',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    vi.stubGlobal('navigator', {});
+    try {
+      expect(await getStorageUsage()).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
