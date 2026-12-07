@@ -1,4 +1,6 @@
+// @vitest-environment node
 import 'fake-indexeddb/auto';
+import { deleteDB, openDB } from 'idb';
 import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_FILTER_SETTINGS,
@@ -48,7 +50,7 @@ function makeBlobs(pageId: string, prefix = pageId): Map<string, Blob> {
 }
 
 describe('createLibraryRepository (Review Focus #3 & #4)', () => {
-  it('saves, lists with cover thumbnails only, loads full blobs, and cascades delete with zero orphan blobs', async () => {
+  it('saves, lists with cover thumbnails only, loads full blobs with MIME & byte fidelity, and cascades delete with zero orphan blobs', async () => {
     const repo = createLibraryRepository(`test-db-${Math.random()}`);
     const doc = makeDoc('doc-1', 'p-1');
     const blobs = makeBlobs('p-1');
@@ -58,11 +60,16 @@ describe('createLibraryRepository (Review Focus #3 & #4)', () => {
     const summaries = await repo.listDocuments();
     expect(summaries).toHaveLength(1);
     expect(summaries[0].title).toBe('Doc doc-1');
-    expect(summaries[0].coverBlob).not.toBeNull();
+    expect(summaries[0].coverBlob).toBeInstanceOf(Blob);
+    expect(summaries[0].coverBlob?.type).toBe('image/jpeg');
+    expect(await summaries[0].coverBlob?.text()).toBe('p-1-thumb');
 
     const loaded = await repo.getDocumentWithBlobs('doc-1');
     expect(loaded?.doc.pages).toHaveLength(1);
-    expect(loaded?.blobs.get('p-1:source')).toBeDefined();
+    const loadedSource = loaded?.blobs.get('p-1:source');
+    expect(loadedSource).toBeInstanceOf(Blob);
+    expect(loadedSource?.type).toBe('image/jpeg');
+    expect(await loadedSource?.text()).toBe('p-1-source');
 
     await repo.deleteDocument('doc-1');
     expect(await repo.listDocuments()).toHaveLength(0);
@@ -70,7 +77,7 @@ describe('createLibraryRepository (Review Focus #3 & #4)', () => {
     await repo.close();
   });
 
-  it('deep-clones blobs on duplicateDocument so deleting the copy leaves original intact', async () => {
+  it('deep-clones blobs with MIME type and byte fidelity on duplicateDocument so deleting the copy leaves original intact', async () => {
     const repo = createLibraryRepository(`test-dup-${Math.random()}`);
     const doc = makeDoc('doc-orig', 'p-orig');
     await repo.saveDocument(doc, makeBlobs('p-orig', 'orig'));
@@ -80,10 +87,21 @@ describe('createLibraryRepository (Review Focus #3 & #4)', () => {
     expect(copy.id).not.toBe('doc-orig');
     expect(await repo.countBlobs()).toBe(6);
 
+    const loadedCopy = await repo.getDocumentWithBlobs(copy.id);
+    const copyPage = copy.pages[0];
+    const copySource = loadedCopy?.blobs.get(copyPage.sourceBlobKey);
+    expect(copySource).toBeInstanceOf(Blob);
+    expect(copySource?.type).toBe('image/jpeg');
+    expect(await copySource?.text()).toBe('orig-source');
+
     await repo.deleteDocument(copy.id);
     expect(await repo.countBlobs()).toBe(3);
     const orig = await repo.getDocumentWithBlobs('doc-orig');
-    expect(orig?.blobs.get('p-orig:source')).toBeDefined();
+    const origSource = orig?.blobs.get('p-orig:source');
+    expect(origSource).toBeInstanceOf(Blob);
+    expect(origSource?.type).toBe('image/jpeg');
+    expect(await origSource?.text()).toBe('orig-source');
+
     await expect(repo.duplicateDocument('does-not-exist')).rejects.toThrow(/Document not found/i);
     await repo.close();
   });
@@ -190,6 +208,35 @@ describe('createLibraryRepository (Review Focus #3 & #4)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('recovers cleanly when indexedDB.open fails asynchronously or synchronously, and close() resolves without throwing', async () => {
+    const dbName = `test-open-fail-${Math.random()}`;
+    const higherVersionDb = await openDB(dbName, 2);
+    higherVersionDb.close();
+
+    const repo = createLibraryRepository(dbName);
+
+    // First call: asynchronous IDBOpenDBRequest VersionError rejection
+    await expect(repo.listDocuments()).rejects.toThrow();
+    await expect(repo.close()).resolves.toBeUndefined();
+
+    await deleteDB(dbName);
+
+    // Second call: synchronous indexedDB.open throw
+    const syncSpy = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+      throw new Error('Sync open denied');
+    });
+
+    await expect(repo.listDocuments()).rejects.toThrow(/Sync open denied/i);
+    await expect(repo.close()).resolves.toBeUndefined();
+    syncSpy.mockRestore();
+
+    // Subsequent retry after restoring indexedDB.open succeeds
+    await expect(repo.listDocuments()).resolves.toEqual([]);
+    await repo.saveDocument(makeDoc('d-retry', 'p-retry'), makeBlobs('p-retry'));
+    expect(await repo.listDocuments()).toHaveLength(1);
+    await repo.close();
   });
 
   it('formats default document titles and storage byte usage readably', async () => {

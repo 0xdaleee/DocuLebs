@@ -116,14 +116,22 @@ export function createLibraryRepository(dbName = 'doculens-library'): LibraryRep
       if (typeof indexedDB === 'undefined') {
         return Promise.reject(new Error('IndexedDB unavailable'));
       }
-      dbPromise = openDB<DocuLensDbSchema>(dbName, 1, {
-        upgrade(db) {
-          const docStore = db.createObjectStore('documents', { keyPath: 'id' });
-          docStore.createIndex('byUpdatedAt', 'updatedAt');
-          db.createObjectStore('folders', { keyPath: 'id' });
-          db.createObjectStore('blobs', { keyPath: 'key' });
-        },
-      });
+      try {
+        dbPromise = openDB<DocuLensDbSchema>(dbName, 1, {
+          upgrade(db) {
+            const docStore = db.createObjectStore('documents', { keyPath: 'id' });
+            docStore.createIndex('byUpdatedAt', 'updatedAt');
+            db.createObjectStore('folders', { keyPath: 'id' });
+            db.createObjectStore('blobs', { keyPath: 'key' });
+          },
+        }).catch((err) => {
+          dbPromise = null;
+          throw err;
+        });
+      } catch (err) {
+        dbPromise = null;
+        return Promise.reject(err);
+      }
     }
     return dbPromise;
   }
@@ -237,9 +245,10 @@ export function createLibraryRepository(dbName = 'doculens-library'): LibraryRep
         ] as const) {
           const entry = await blobStore.get(oldK);
           if (entry?.blob) {
-            const clonedBlob =
-              typeof entry.blob.slice === 'function' ? entry.blob.slice() : entry.blob;
-            await blobStore.put({ key: newK, blob: clonedBlob });
+            await blobStore.put({
+              key: newK,
+              blob: entry.blob.slice(0, entry.blob.size, entry.blob.type),
+            });
           }
         }
 
@@ -344,9 +353,14 @@ export function createLibraryRepository(dbName = 'doculens-library'): LibraryRep
 
     async close(): Promise<void> {
       if (!dbPromise) return;
-      const db = await dbPromise;
-      db.close();
+      const pending = dbPromise;
       dbPromise = null;
+      try {
+        const db = await pending;
+        db.close();
+      } catch {
+        // ignore failed open
+      }
     },
   };
 }
