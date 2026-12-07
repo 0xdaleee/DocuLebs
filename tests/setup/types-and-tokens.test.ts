@@ -15,7 +15,7 @@ import {
 describe('DocuLens core constants and design tokens', () => {
   it('exposes spec-aligned constants and defaults', () => {
     expect(DEFAULT_FILTER_SETTINGS).toEqual({
-      preset: 'magic',
+      preset: 'enhance',
       brightness: 0,
       contrast: 0,
     });

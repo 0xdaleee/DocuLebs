@@ -5,7 +5,7 @@ import styles from './InspectorRail.module.css';
 
 const FILTER_OPTIONS: Array<{ value: FilterPreset; label: string }> = [
   { value: 'original', label: 'Original' },
-  { value: 'magic', label: 'Magic Color' },
+  { value: 'enhance', label: 'Enhance' },
   { value: 'grayscale', label: 'Grayscale' },
   { value: 'bw', label: 'B&W' },
 ];

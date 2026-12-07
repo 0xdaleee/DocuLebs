@@ -70,7 +70,7 @@ describe('applyFilter & processPageSync', () => {
     expect(out.data[1]).toBe(out.data[2]);
   });
 
-  it('magic filter flattens a synthetic 50% shadow gradient across white paper', () => {
+  it('enhance filter flattens a synthetic 50% shadow gradient across white paper', () => {
     const shadowed = createDocumentFixture({
       width: 240,
       height: 180,
@@ -80,7 +80,7 @@ describe('applyFilter & processPageSync', () => {
       withTextBars: true,
     });
 
-    const out = applyFilter(shadowed, { preset: 'magic', brightness: 0, contrast: 0 });
+    const out = applyFilter(shadowed, { preset: 'enhance', brightness: 0, contrast: 0 });
     const leftPaper = avgRegionLuma(out, 20, 20, 90, 50);
     const rightShadowPaper = avgRegionLuma(out, 150, 20, 220, 50);
     expect(rightShadowPaper).toBeGreaterThan(210);

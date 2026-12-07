@@ -409,7 +409,7 @@ describe('InspectorRail', () => {
     const contrastSlider = screen.getByLabelText(/Contrast/i);
     fireEvent.change(contrastSlider, { target: { value: '15' } });
     expect(onFilterChange).toHaveBeenLastCalledWith({
-      preset: 'magic',
+      preset: 'enhance',
       brightness: 0,
       contrast: 15,
     });
@@ -417,7 +417,7 @@ describe('InspectorRail', () => {
     const brightnessSlider = screen.getByLabelText(/Brightness/i);
     fireEvent.change(brightnessSlider, { target: { value: '-10' } });
     expect(onFilterChange).toHaveBeenLastCalledWith({
-      preset: 'magic',
+      preset: 'enhance',
       brightness: -10,
       contrast: 0,
     });

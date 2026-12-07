@@ -1,5 +1,6 @@
+import { applyEnhancePreset, applyLightenPreset } from './enhance';
 import { buildIntegralImage, queryIntegralSum, rgbaToGrayscale } from './grayscale';
-import type { FilterSettings, RawImage } from './types';
+import { normalizeFilterPreset, type FilterSettings, type RawImage } from './types';
 
 function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
@@ -7,8 +8,10 @@ function clampByte(v: number): number {
 
 function buildAdjustmentLut(brightness: number, contrast: number): Uint8Array {
   const lut = new Uint8Array(256);
-  const bOffset = (brightness / 50) * 64;
-  const cFactor = contrast >= 0 ? 1 + (contrast / 50) * 1.2 : 1 + (contrast / 50) * 0.65;
+  const safeB = Number.isFinite(brightness) ? Math.max(-50, Math.min(50, brightness)) : 0;
+  const safeC = Number.isFinite(contrast) ? Math.max(-50, Math.min(50, contrast)) : 0;
+  const bOffset = (safeB / 50) * 64;
+  const cFactor = safeC >= 0 ? 1 + (safeC / 50) * 1.2 : 1 + (safeC / 50) * 0.65;
   for (let i = 0; i < 256; i++) {
     const adjusted = (i - 128) * cFactor + 128 + bOffset;
     lut[i] = clampByte(adjusted);
@@ -53,60 +56,6 @@ function applyGrayscalePreset(image: RawImage): Uint8ClampedArray {
   return out;
 }
 
-function applyMagicColorPreset(image: RawImage): Uint8ClampedArray {
-  const { width, height, data } = image;
-  const count = width * height;
-  const chR = new Uint8Array(count);
-  const chG = new Uint8Array(count);
-  const chB = new Uint8Array(count);
-  for (let i = 0, p = 0; i < count; i++, p += 4) {
-    chR[i] = data[p];
-    chG[i] = data[p + 1];
-    chB[i] = data[p + 2];
-  }
-
-  const intR = buildIntegralImage(chR, width, height);
-  const intG = buildIntegralImage(chG, width, height);
-  const intB = buildIntegralImage(chB, width, height);
-  const radius = Math.max(15, Math.min(65, Math.round(Math.min(width, height) * 0.045)));
-  const out = new Uint8ClampedArray(data.length);
-
-  for (let y = 0; y < height; y++) {
-    const y0 = Math.max(0, y - radius);
-    const y1 = Math.min(height - 1, y + radius);
-    for (let x = 0; x < width; x++) {
-      const x0 = Math.max(0, x - radius);
-      const x1 = Math.min(width - 1, x + radius);
-      const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-
-      const bgR = Math.max(32, queryIntegralSum(intR, width, x0, y0, x1, y1) / area);
-      const bgG = Math.max(32, queryIntegralSum(intG, width, x0, y0, x1, y1) / area);
-      const bgB = Math.max(32, queryIntegralSum(intB, width, x0, y0, x1, y1) / area);
-
-      const i = y * width + x;
-      let r = Math.min(255, (chR[i] / bgR) * 246);
-      let g = Math.min(255, (chG[i] / bgG) * 246);
-      let b = Math.min(255, (chB[i] / bgB) * 246);
-
-      // Mild contrast stretch + 12% saturation boost on non-neutral ink
-      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      r = (r - 128) * 1.12 + 128;
-      g = (g - 128) * 1.12 + 128;
-      b = (b - 128) * 1.12 + 128;
-      r = luma + (r - luma) * 1.12;
-      g = luma + (g - luma) * 1.12;
-      b = luma + (b - luma) * 1.12;
-
-      const p = i * 4;
-      out[p] = clampByte(r);
-      out[p + 1] = clampByte(g);
-      out[p + 2] = clampByte(b);
-      out[p + 3] = 255;
-    }
-  }
-  return out;
-}
-
 function applyBwPreset(image: RawImage): Uint8ClampedArray {
   const { width, height, data } = image;
   const gray = rgbaToGrayscale(image);
@@ -141,15 +90,19 @@ function applyBwPreset(image: RawImage): Uint8ClampedArray {
   return out;
 }
 
-/** Applies a document enhancement preset (`original`, `magic`, `grayscale`, `bw`) and brightness/contrast LUT. */
+/** Applies a document enhancement preset (`original`, `enhance`, `lighten`, `grayscale`, `bw`) and brightness/contrast LUT. */
 export function applyFilter(image: RawImage, settings: FilterSettings): RawImage {
+  const preset = normalizeFilterPreset(settings.preset);
   let out: Uint8ClampedArray;
-  switch (settings.preset) {
+  switch (preset) {
+    case 'enhance':
+      out = applyEnhancePreset(image);
+      break;
+    case 'lighten':
+      out = applyLightenPreset(image);
+      break;
     case 'grayscale':
       out = applyGrayscalePreset(image);
-      break;
-    case 'magic':
-      out = applyMagicColorPreset(image);
       break;
     case 'bw':
       out = applyBwPreset(image);
