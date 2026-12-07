@@ -88,16 +88,16 @@ export function detectEdgesCanny(
           n2 = magnitude[idx + 1];
           break;
         case 1:
-          n1 = magnitude[idx - width + 1];
-          n2 = magnitude[idx + width - 1];
+          n1 = magnitude[idx - width - 1];
+          n2 = magnitude[idx + width + 1];
           break;
         case 2:
           n1 = magnitude[idx - width];
           n2 = magnitude[idx + width];
           break;
         default:
-          n1 = magnitude[idx - width - 1];
-          n2 = magnitude[idx + width + 1];
+          n1 = magnitude[idx - width + 1];
+          n2 = magnitude[idx + width - 1];
           break;
       }
       if (mag >= n1 && mag >= n2) {
@@ -111,9 +111,9 @@ export function detectEdgesCanny(
     return { edges, magnitude };
   }
 
-  // Cap highThresh so high-contrast interior text never drowns out the outer document boundary
-  const highThresh = Math.max(24, Math.min(96, maxMag * 0.35));
-  const lowThresh = highThresh * 0.45;
+  // Scale threshold with maxMag while capping so high-contrast interior text never drowns out document borders
+  const highThresh = Math.max(24, Math.min(200, maxMag * 0.3));
+  const lowThresh = highThresh * 0.5;
 
   const stack: number[] = [];
   for (let i = 0; i < size; i++) {
