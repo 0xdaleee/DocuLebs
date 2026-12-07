@@ -114,6 +114,54 @@ describe('Pro Enhance CV pipeline (Review Focus #1 & #2)', () => {
     expect(pinkLine.r - pinkLine.g).toBeGreaterThan(15);
   });
 
+  it('recovers glare-hit ballpoint ink to deep black while keeping subtle horizontal notebook lines visible', () => {
+    const w = 320;
+    const h = 240;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let r = 224;
+        let g = 224;
+        let b = 222;
+
+        // Subtle horizontal blue notebook lines (ratio ~0.87 like real photo)
+        if (y >= 32 && y % 24 === 0) {
+          r = 188;
+          g = 198;
+          b = 212;
+        }
+
+        // Glare-hit ballpoint ink strokes (ratio ~0.60, luma ~136 on 224 paper)
+        if (x >= 60 && x <= 260 && ((y >= 88 && y <= 90) || (y >= 136 && y <= 138))) {
+          r = 135;
+          g = 136;
+          b = 140;
+        }
+
+        const idx = (y * w + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 255;
+      }
+    }
+
+    const out: RawImage = {
+      width: w,
+      height: h,
+      data: applyEnhancePreset({ width: w, height: h, data }),
+    };
+
+    const blankPaper = sampleRegionRgb(out, 40, 54, 260, 68);
+    const glareInk = sampleRegionRgb(out, 80, 89, 240, 90);
+    const ruledLine = sampleRegionRgb(out, 40, 48, 260, 49);
+
+    expect(blankPaper.luma).toBeGreaterThanOrEqual(252);
+    expect(glareInk.luma).toBeLessThanOrEqual(25);
+    expect(ruledLine.luma).toBeLessThanOrEqual(228);
+    expect(ruledLine.luma).toBeGreaterThanOrEqual(150);
+  });
+
   it('does not add speckle noise to uniform white paper under unsharp mask', () => {
     const blank = createSolidImage(80, 80, 242, 242, 242);
     const out = applyEnhancePreset(blank);
