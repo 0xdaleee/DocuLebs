@@ -9,7 +9,13 @@ export type Quad = [Point, Point, Point, Point];
 
 export type Rotation = 0 | 90 | 180 | 270;
 
-export type FilterPreset = 'original' | 'magic' | 'grayscale' | 'bw';
+export type FilterPreset = 'enhance' | 'lighten' | 'bw' | 'grayscale' | 'original';
+
+export function normalizeFilterPreset(raw: string): FilterPreset {
+  if (raw === 'magic' || raw === 'enhance') return 'enhance';
+  if (raw === 'lighten' || raw === 'bw' || raw === 'grayscale' || raw === 'original') return raw;
+  return 'enhance';
+}
 
 export interface FilterSettings {
   preset: FilterPreset;
@@ -40,6 +46,21 @@ export interface ProcessPageParams {
   maxOutputEdge: number;
 }
 
+export interface GenerateThumbnailsParams {
+  image: RawImage;
+  quad: Quad;
+  rotation: Rotation;
+  thumbEdge: number;
+}
+
+export interface FilterThumbnailSet {
+  enhance: RawImage;
+  lighten: RawImage;
+  bw: RawImage;
+  grayscale: RawImage;
+  original: RawImage;
+}
+
 export interface ProcessPageOptions {
   /** When provided, newer requests with the same cancelKey supersede older in-flight jobs */
   cancelKey?: string;
@@ -48,6 +69,10 @@ export interface ProcessPageOptions {
 export interface DocumentProcessor {
   detectCorners(image: RawImage): Promise<CornerDetectionResult>;
   processPage(params: ProcessPageParams, options?: ProcessPageOptions): Promise<RawImage>;
+  generateFilterThumbnails(
+    params: GenerateThumbnailsParams,
+    options?: ProcessPageOptions,
+  ): Promise<FilterThumbnailSet>;
   dispose(): void;
 }
 
@@ -59,7 +84,7 @@ export class ProcessingCancelledError extends Error {
 }
 
 export const DEFAULT_FILTER_SETTINGS: FilterSettings = {
-  preset: 'magic',
+  preset: 'enhance',
   brightness: 0,
   contrast: 0,
 };
@@ -81,4 +106,5 @@ export const FULL_QUAD: Quad = [
 export const MAX_SOURCE_EDGE = 2400;
 export const MAX_PREVIEW_EDGE = 1000;
 export const MAX_DETECT_EDGE = 512;
+export const FILTER_THUMB_EDGE = 144;
 export const MAX_UPLOAD_BYTES = 30 * 1024 * 1024;

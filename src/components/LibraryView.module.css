@@ -1,0 +1,578 @@
+.library {
+  container: library / inline-size;
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.layout {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rail {
+  flex-shrink: 0;
+  background: var(--surface-rail);
+  border-block-end: 1px solid var(--border-hairline);
+  padding: 0.375rem 0.5rem;
+}
+
+.railHeading {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.folderNav {
+  min-inline-size: 0;
+}
+
+.folderList {
+  list-style: none;
+  margin: 0;
+  padding: 0.375rem;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+}
+
+.folderItem {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+
+.folderRow {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.folderBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 0.375rem 0.625rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.folderBtn[aria-current='page'] {
+  background: var(--reg-cobalt-tint);
+  border-color: var(--reg-cobalt);
+}
+
+.folderName {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folderCount {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.folderBtn[aria-current='page'] .folderCount {
+  color: var(--ink-primary);
+}
+
+.folderDeleteBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  inline-size: var(--target-size);
+  block-size: var(--target-size);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0;
+  font-size: 0.875rem;
+  line-height: 1;
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+.folderRow:hover .folderDeleteBtn,
+.folderRow:focus-within .folderDeleteBtn,
+.folderDeleteBtn:hover,
+.folderDeleteBtn:focus-visible {
+  color: var(--alert-crimson);
+  border-color: var(--alert-crimson);
+}
+
+.newFolderBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px dashed var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.375rem 0.625rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.content {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.searchGroup {
+  flex: 1 1 18rem;
+  max-inline-size: 32rem;
+}
+
+.searchForm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.searchLabel {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.searchInput {
+  inline-size: 100%;
+  min-block-size: max(2.5rem, var(--target-size));
+  background: var(--surface-elevated);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.4375rem 0.75rem;
+  font: inherit;
+  font-size: max(1rem, 1em);
+}
+
+.searchInput::placeholder {
+  color: var(--ink-muted);
+}
+
+.cardGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(11.5rem, 100%), 1fr));
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.card {
+  position: relative;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+
+.card:has(.cardTrigger:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.cardCover,
+.cardPlaceholder {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 3 / 4;
+  border-start-start-radius: calc(var(--radius-md) - 1px);
+  border-start-end-radius: calc(var(--radius-md) - 1px);
+  border-block-end: 1px solid var(--border-hairline);
+  background: var(--surface-rail);
+}
+
+.cardCover {
+  object-fit: cover;
+}
+
+.cardPlaceholder {
+  display: grid;
+  place-items: center;
+  color: var(--ink-muted);
+}
+
+.placeholderGlyph {
+  inline-size: 2.5rem;
+  block-size: auto;
+  opacity: 0.75;
+}
+
+.cardTitle {
+  padding: 0.625rem 0.75rem 0.25rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.cardTrigger {
+  display: block;
+  inline-size: 100%;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: start;
+  color: var(--ink-primary);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.cardTrigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.cardTrigger:focus-visible {
+  outline: none;
+}
+
+.cardTrigger:active:not(:disabled) {
+  transform: none;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.625rem;
+  row-gap: 0.25rem;
+  padding: 0 0.75rem 0.5rem;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.folderTag {
+  padding: 0.0625rem 0.375rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-rail);
+  color: var(--ink-primary);
+  font-size: 0.75rem;
+}
+
+.cardFooter {
+  margin-block-start: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.25rem 0.625rem 0.625rem;
+}
+
+.cardFooter button {
+  position: relative;
+  z-index: 1;
+}
+
+.cardActionBtn {
+  background: var(--surface-rail);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 0.1875rem 0.4375rem;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.card:hover .cardActionBtn,
+.card:focus-within .cardActionBtn {
+  border-color: var(--border-control);
+  color: var(--ink-primary);
+}
+
+.cardDeleteBtn {
+  color: var(--ink-muted);
+}
+
+.card:hover .cardDeleteBtn,
+.card:focus-within .cardDeleteBtn,
+.cardDeleteBtn:hover,
+.cardDeleteBtn:focus-visible {
+  color: var(--alert-crimson);
+}
+
+@container (inline-size < 13rem) {
+  .cardFooter {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cardActionBtn {
+    text-align: center;
+    padding-inline: 0.25rem;
+  }
+}
+
+.emptyState {
+  margin: auto;
+  inline-size: min(26rem, 100%);
+  padding: 2rem 1.5rem;
+  background: var(--surface-rail);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.emptyHeading {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.emptyCopy {
+  color: var(--ink-muted);
+  font-size: 0.9375rem;
+}
+
+.primaryBtn {
+  background: var(--reg-cobalt);
+  color: var(--reg-cobalt-ink);
+  border: 1px solid var(--reg-cobalt);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.secondaryBtn {
+  background: var(--surface-elevated);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.storageBar {
+  flex-shrink: 0;
+  background: var(--surface-rail);
+  border-block-start: 1px solid var(--border-hairline);
+  padding: 0.625rem 1rem max(0.625rem, env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.storageText {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.storageTrack {
+  inline-size: 100%;
+  block-size: 0.25rem;
+  background: var(--desk-canvas);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.storageFill {
+  block-size: 100%;
+  background: var(--reg-cobalt);
+  border-radius: var(--radius-sm);
+}
+
+.srOnly {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+@container library (inline-size > 56rem) {
+  .layout {
+    display: grid;
+    grid-template-columns: 14.5rem minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+    grid-template-areas:
+      'rail content'
+      'storage content';
+  }
+
+  .rail {
+    grid-area: rail;
+    border-block-end: none;
+    border-inline-end: 1px solid var(--border-hairline);
+    padding: 1rem 0.75rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+  }
+
+  .railHeading {
+    position: static;
+    clip-path: none;
+    overflow: visible;
+    inline-size: auto;
+    block-size: auto;
+    margin: 0;
+    padding-inline: 0.375rem;
+    white-space: normal;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+
+  .folderList {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    overflow-x: visible;
+    scroll-snap-type: none;
+  }
+
+  .folderItem {
+    flex: 0 0 auto;
+    scroll-snap-align: none;
+  }
+
+  .folderItem:has(> .folderBtn) {
+    padding-inline-end: calc(var(--target-size) + 0.25rem);
+  }
+
+  .folderBtn {
+    inline-size: 100%;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .folderBtn[aria-current='page'] {
+    background: var(--reg-cobalt-tint);
+    border-color: var(--reg-cobalt);
+  }
+
+  .newFolderBtn {
+    inline-size: 100%;
+    margin-block-start: 0.25rem;
+    justify-content: flex-start;
+  }
+
+  .content {
+    grid-area: content;
+    padding: 1.25rem 1.5rem;
+    overflow-y: auto;
+  }
+
+  .storageBar {
+    grid-area: storage;
+    border-inline-end: 1px solid var(--border-hairline);
+    padding: 0.75rem 1rem;
+  }
+}
+
+@media (hover: hover) {
+  .folderBtn:hover {
+    border-color: var(--border-control);
+  }
+
+  .newFolderBtn:hover {
+    border-color: var(--reg-cobalt);
+    background: var(--reg-cobalt-tint);
+  }
+
+  .card:hover {
+    border-color: var(--border-control);
+  }
+
+  .cardActionBtn:hover {
+    border-color: var(--ink-primary);
+    color: var(--ink-primary);
+  }
+
+  .cardDeleteBtn:hover {
+    border-color: var(--alert-crimson);
+    color: var(--alert-crimson);
+  }
+}
+
+@media (hover: none) {
+  .cardActionBtn {
+    border-color: var(--border-control);
+    color: var(--ink-primary);
+  }
+
+  .cardDeleteBtn {
+    color: var(--alert-crimson);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cardActionBtn,
+  .folderDeleteBtn {
+    transition: color 140ms ease-out, border-color 140ms ease-out;
+  }
+
+  .card {
+    transition: border-color 140ms ease-out;
+  }
+}
+
+@media (forced-colors: active) {
+  .folderBtn[aria-current='page'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .folderDeleteBtn {
+    opacity: 1;
+  }
+
+  .storageTrack {
+    border: 1px solid CanvasText;
+  }
+
+  .storageFill {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}

@@ -15,7 +15,7 @@ import {
 describe('DocuLens core constants and design tokens', () => {
   it('exposes spec-aligned constants and defaults', () => {
     expect(DEFAULT_FILTER_SETTINGS).toEqual({
-      preset: 'magic',
+      preset: 'enhance',
       brightness: 0,
       contrast: 0,
     });
@@ -44,14 +44,22 @@ describe('DocuLens core constants and design tokens', () => {
   it('defines light, dark, forced-colors, and coarse-pointer tokens in CSS', () => {
     const tokens = readFileSync(resolve('src/styles/tokens.css'), 'utf8');
     const dialog = readFileSync(resolve('src/styles/dialog.css'), 'utf8');
+    const confirmDialogCss = readFileSync(resolve('src/components/ConfirmDialog.module.css'), 'utf8');
 
     expect(tokens).toContain('--desk-canvas: #E6EAEF');
     expect(tokens).toContain('--reg-cobalt: #0E5CAD');
+    expect(tokens).toContain('--alert-crimson: #B42318');
+    expect(tokens).toContain('--alert-crimson-ink: #FFFFFF');
     expect(tokens).toContain('--border-control: #6E7D91');
     expect(tokens).toContain('prefers-color-scheme: dark');
+    expect(tokens).toMatch(
+      /@media\s*\(prefers-color-scheme:\s*dark\)[\s\S]*--alert-crimson:\s*#F97066[\s\S]*--alert-crimson-ink:\s*#0B1522/,
+    );
     expect(tokens).toContain('forced-colors: active');
     expect(tokens).toContain('--target-size: 44px');
     expect(tokens).toContain('IBM Plex Sans');
+
+    expect(confirmDialogCss).toMatch(/\.destructiveBtn\s*\{[^}]*color:\s*var\(--alert-crimson-ink\)/s);
 
     expect(dialog).toContain('dialog:modal');
     expect(dialog).toContain('dialog::backdrop');

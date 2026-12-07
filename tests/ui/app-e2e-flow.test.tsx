@@ -2,7 +2,28 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocuLensApp } from '../../src/App';
-import { FALLBACK_QUAD, MAX_SOURCE_EDGE, type DocumentProcessor, type RawImage } from '../../src/cv/types';
+import {
+  FALLBACK_QUAD,
+  MAX_SOURCE_EDGE,
+  type DocumentProcessor,
+  type FilterThumbnailSet,
+  type RawImage,
+} from '../../src/cv/types';
+
+function createMockThumbnails(): FilterThumbnailSet {
+  const thumb = (v: number): RawImage => ({
+    width: 10,
+    height: 15,
+    data: new Uint8ClampedArray(10 * 15 * 4).fill(v),
+  });
+  return {
+    enhance: thumb(255),
+    lighten: thumb(240),
+    bw: thumb(14),
+    grayscale: thumb(128),
+    original: thumb(200),
+  };
+}
 
 // Minimal valid 1x1 PNG so exportPdf and exportImages succeed end-to-end in jsdom
 const TINY_PNG = Uint8Array.from([
@@ -79,6 +100,7 @@ describe('DocuLensApp end-to-end user flow', () => {
         height: 60,
         data: new Uint8ClampedArray(40 * 60 * 4).fill(255),
       })),
+      generateFilterThumbnails: vi.fn(async () => createMockThumbnails()),
       dispose: vi.fn(),
     };
 
@@ -104,6 +126,7 @@ describe('DocuLensApp end-to-end user flow', () => {
 
     render(
       <DocuLensApp
+        libraryRepo={null}
         processor={mockProcessor}
         fileIngester={mockIngester}
         rawLoader={mockRawLoader}
@@ -159,6 +182,7 @@ describe('DocuLensApp end-to-end user flow', () => {
         height: 60,
         data: new Uint8ClampedArray(40 * 60 * 4).fill(255),
       })),
+      generateFilterThumbnails: vi.fn(async () => createMockThumbnails()),
       dispose: vi.fn(),
     };
 
@@ -188,6 +212,7 @@ describe('DocuLensApp end-to-end user flow', () => {
 
     render(
       <DocuLensApp
+        libraryRepo={null}
         processor={mockProcessor}
         fileIngester={mockIngester}
         rawLoader={mockRawLoader}
@@ -263,6 +288,7 @@ describe('DocuLensApp end-to-end user flow', () => {
           data: new Uint8ClampedArray(40 * 60 * 4).fill(255),
         };
       }),
+      generateFilterThumbnails: vi.fn(async () => createMockThumbnails()),
       dispose: vi.fn(),
     };
 
@@ -286,6 +312,7 @@ describe('DocuLensApp end-to-end user flow', () => {
 
     render(
       <DocuLensApp
+        libraryRepo={null}
         processor={mockProcessor}
         fileIngester={mockIngester}
         rawLoader={mockRawLoader}
@@ -384,6 +411,7 @@ describe('DocuLensApp end-to-end user flow', () => {
           data: new Uint8ClampedArray(40 * 60 * 4).fill(255),
         });
       }),
+      generateFilterThumbnails: vi.fn(async () => createMockThumbnails()),
       dispose: vi.fn(),
     };
 
@@ -406,6 +434,7 @@ describe('DocuLensApp end-to-end user flow', () => {
 
     render(
       <DocuLensApp
+        libraryRepo={null}
         processor={mockProcessor}
         fileIngester={mockIngester}
         rawLoader={mockRawLoader}

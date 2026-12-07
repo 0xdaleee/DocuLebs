@@ -1,0 +1,48 @@
+.inner {
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.title {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.message {
+  color: var(--ink-muted);
+  font-size: 0.9375rem;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.625rem;
+  margin-top: 0.25rem;
+}
+
+.cancelBtn {
+  background: transparent;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.875rem;
+}
+
+.confirmBtn {
+  background: var(--reg-cobalt);
+  color: var(--reg-cobalt-ink);
+  border: 1px solid var(--reg-cobalt);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 1rem;
+  font-weight: 500;
+}
+
+.destructiveBtn {
+  background: var(--alert-crimson);
+  color: var(--alert-crimson-ink);
+  border: 1px solid var(--alert-crimson);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 1rem;
+  font-weight: 500;
+}

@@ -8,6 +8,8 @@ import { EmptyWorkbench } from '../../src/components/EmptyWorkbench';
 import { LiveAnnouncer } from '../../src/components/LiveAnnouncer';
 import { TopBar } from '../../src/components/TopBar';
 import { useCameraStream } from '../../src/hooks/useCameraStream';
+import { useInstallPrompt } from '../../src/hooks/useInstallPrompt';
+import { useOnlineStatus } from '../../src/hooks/useOnlineStatus';
 
 const originalMediaDevicesDescriptor = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
 
@@ -269,5 +271,150 @@ describe('Workbench shell, empty state, camera fallback, and announcer', () => {
 
     await user.click(screen.getByRole('button', { name: 'Clear session' }));
     expect(onResetSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports TopBar v2 library/workbench modes, editable title, save status, offline pill, install button, and valid CSS tokens', async () => {
+    const user = userEvent.setup();
+    const onNewScan = vi.fn();
+    const onBackToLibrary = vi.fn();
+    const onRenameTitle = vi.fn();
+    const onInstall = vi.fn();
+    const onExportClick = vi.fn();
+    const onClearSession = vi.fn();
+
+    const { rerender } = render(
+      <TopBar
+        view="library"
+        isOffline={true}
+        canInstall={true}
+        onInstall={onInstall}
+        onNewScan={onNewScan}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { level: 1, name: 'DocuLens' })).toBeInTheDocument();
+    expect(screen.getByText('Offline — saving locally')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '← Library' })).toBeNull();
+    expect(screen.queryByLabelText('Document title')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Install app' }));
+    expect(onInstall).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'New scan' }));
+    expect(onNewScan).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TopBar
+        view="workbench"
+        pageCount={2}
+        showLibraryBack={true}
+        onBackToLibrary={onBackToLibrary}
+        documentTitle="Tax Form"
+        onRenameTitle={onRenameTitle}
+        saveStatus="saving"
+        exportDisabled={false}
+        onExportClick={onExportClick}
+        onClearSession={onClearSession}
+      />,
+    );
+
+    expect(screen.queryByText('Offline — saving locally')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Install app' })).toBeNull();
+    expect(screen.getByText('Saving...')).toBeInTheDocument();
+    const titleInput = screen.getByLabelText('Document title') as HTMLInputElement;
+    expect(titleInput.value).toBe('Tax Form');
+    await user.type(titleInput, 's');
+    expect(onRenameTitle).toHaveBeenCalledWith('Tax Forms');
+
+    await user.click(screen.getByRole('button', { name: '← Library' }));
+    expect(onBackToLibrary).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Save PDF' }));
+    expect(onExportClick).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Clear session' }));
+    expect(onClearSession).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TopBar
+        view="workbench"
+        pageCount={2}
+        showLibraryBack={true}
+        onBackToLibrary={onBackToLibrary}
+        documentTitle="Tax Form"
+        onRenameTitle={onRenameTitle}
+        saveStatus="saved"
+      />,
+    );
+    expect(screen.getByText('Saved locally')).toBeInTheDocument();
+
+    // Verify TopBar.module.css uses only defined CSS tokens from tokens.css
+    const topBarCss = readFileSync(resolve('src/components/TopBar.module.css'), 'utf8');
+    const tokensCss = readFileSync(resolve('src/styles/tokens.css'), 'utf8');
+    const definedTokens = new Set(
+      Array.from(tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]),
+    );
+    for (const m of topBarCss.matchAll(/var\((--[a-z0-9-]+)\)/gi)) {
+      expect(definedTokens.has(m[1]), `Undefined TopBar token ${m[1]}`).toBe(true);
+    }
+  });
+
+  it('tracks online/offline state in useOnlineStatus and beforeinstallprompt in useInstallPrompt', async () => {
+    const origOnLine = Object.getOwnPropertyDescriptor(Navigator.prototype, 'onLine');
+    try {
+      Object.defineProperty(Navigator.prototype, 'onLine', {
+        configurable: true,
+        get: () => true,
+      });
+      const { result: onlineRes } = renderHook(() => useOnlineStatus());
+      expect(onlineRes.current).toBe(true);
+
+      Object.defineProperty(Navigator.prototype, 'onLine', {
+        configurable: true,
+        get: () => false,
+      });
+      fireEvent(window, new Event('offline'));
+      expect(onlineRes.current).toBe(false);
+
+      Object.defineProperty(Navigator.prototype, 'onLine', {
+        configurable: true,
+        get: () => true,
+      });
+      fireEvent(window, new Event('online'));
+      expect(onlineRes.current).toBe(true);
+
+      const { result: installRes } = renderHook(() => useInstallPrompt());
+      expect(installRes.current.canInstall).toBe(false);
+
+      const prompt = vi.fn().mockResolvedValue(undefined);
+      const evt = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+      };
+      evt.prompt = prompt;
+      evt.userChoice = Promise.resolve({ outcome: 'dismissed' });
+      fireEvent(window, evt);
+      expect(evt.defaultPrevented).toBe(true);
+      expect(installRes.current.canInstall).toBe(true);
+
+      await installRes.current.promptInstall();
+      expect(prompt).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(installRes.current.canInstall).toBe(false);
+      });
+
+      // Clears deferred event cleanly even when prompt() rejects
+      const rejectEvt = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+      };
+      rejectEvt.prompt = vi.fn().mockRejectedValue(new Error('Install cancelled'));
+      rejectEvt.userChoice = Promise.resolve({ outcome: 'dismissed' });
+      fireEvent(window, rejectEvt);
+      expect(installRes.current.canInstall).toBe(true);
+      await expect(installRes.current.promptInstall()).rejects.toThrow('Install cancelled');
+      await vi.waitFor(() => {
+        expect(installRes.current.canInstall).toBe(false);
+      });
+    } finally {
+      if (origOnLine) Object.defineProperty(Navigator.prototype, 'onLine', origOnLine);
+    }
   });
 });

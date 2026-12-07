@@ -2,6 +2,8 @@ import {
   ProcessingCancelledError,
   type CornerDetectionResult,
   type DocumentProcessor,
+  type FilterThumbnailSet,
+  type GenerateThumbnailsParams,
   type ProcessPageOptions,
   type ProcessPageParams,
   type RawImage,
@@ -153,6 +155,39 @@ export function createWorkerProcessor(
         width: res.width,
         height: res.height,
         data: new Uint8ClampedArray(res.buffer),
+      };
+    },
+
+    async generateFilterThumbnails(
+      params: GenerateThumbnailsParams,
+      options?: ProcessPageOptions,
+    ): Promise<FilterThumbnailSet> {
+      const copy = new Uint8ClampedArray(params.image.data);
+      type SerializedImg = { width: number; height: number; buffer: ArrayBuffer };
+      const res = await send<Record<keyof FilterThumbnailSet, SerializedImg>>(
+        {
+          type: 'generateFilterThumbnails',
+          width: params.image.width,
+          height: params.image.height,
+          buffer: copy.buffer,
+          quad: params.quad,
+          rotation: params.rotation,
+          thumbEdge: params.thumbEdge,
+        },
+        [copy.buffer],
+        options?.cancelKey,
+      );
+      const wrap = (s: SerializedImg): RawImage => ({
+        width: s.width,
+        height: s.height,
+        data: new Uint8ClampedArray(s.buffer),
+      });
+      return {
+        enhance: wrap(res.enhance),
+        lighten: wrap(res.lighten),
+        bw: wrap(res.bw),
+        grayscale: wrap(res.grayscale),
+        original: wrap(res.original),
       };
     },
 
