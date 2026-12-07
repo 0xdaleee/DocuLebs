@@ -33,6 +33,11 @@
   font-weight: 500;
 }
 
+.shutter:has(+ .hiddenInput:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
 .secondary {
   background: var(--surface-rail);
   border: 1px solid var(--border-control);

@@ -14,7 +14,11 @@ export function useCameraStream(active: boolean): CameraStreamState {
   });
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setState({ stream: null, status: 'unavailable', errorMessage: null });
+      return;
+    }
+    setState({ stream: null, status: 'loading', errorMessage: null });
     let cancelled = false;
     let activeStream: MediaStream | null = null;
 

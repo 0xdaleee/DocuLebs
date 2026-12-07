@@ -26,7 +26,11 @@ export function EmptyWorkbench({ onOpenCamera, onFilesSelected }: EmptyWorkbench
           e.preventDefault();
           setDragging(true);
         }}
-        onDragLeave={() => setDragging(false)}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDragging(false);
+          }
+        }}
         onDrop={handleDrop}
       >
         <h2 className={styles.heading}>Scan a document</h2>

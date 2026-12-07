@@ -1,13 +1,23 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { cleanup, createEvent, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CameraCapture } from '../../src/components/CameraCapture';
 import { EmptyWorkbench } from '../../src/components/EmptyWorkbench';
 import { LiveAnnouncer } from '../../src/components/LiveAnnouncer';
 import { TopBar } from '../../src/components/TopBar';
+import { useCameraStream } from '../../src/hooks/useCameraStream';
+
+const originalMediaDevicesDescriptor = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
 
 afterEach(() => {
   cleanup();
+  if (originalMediaDevicesDescriptor) {
+    Object.defineProperty(navigator, 'mediaDevices', originalMediaDevicesDescriptor);
+  } else {
+    delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+  }
 });
 
 describe('Workbench shell, empty state, camera fallback, and announcer', () => {
@@ -28,18 +38,58 @@ describe('Workbench shell, empty state, camera fallback, and announcer', () => {
     expect(onFilesSelected).toHaveBeenCalledWith([file]);
   });
 
-  it('supports drag-and-drop file selection on EmptyWorkbench', () => {
+  it('supports drag-and-drop file selection and ignores dragleave into child elements', () => {
     const onFilesSelected = vi.fn();
     render(<EmptyWorkbench onOpenCamera={vi.fn()} onFilesSelected={onFilesSelected} />);
 
-    const dropzone = screen.getByText('Scan a document').closest('div');
+    const heading = screen.getByText('Scan a document');
+    const dropzone = heading.closest('div');
     expect(dropzone).not.toBeNull();
+
+    fireEvent.dragOver(dropzone!);
+    expect(dropzone!.className).toMatch(/dropzoneActive/);
+
+    // Moving pointer into a child inside the dropzone must not clear the active state.
+    const childLeaveEvent = createEvent.dragLeave(dropzone!);
+    Object.defineProperty(childLeaveEvent, 'relatedTarget', { value: heading });
+    fireEvent(dropzone!, childLeaveEvent);
+    expect(dropzone!.className).toMatch(/dropzoneActive/);
+
+    // Leaving the dropzone altogether must clear the active state.
+    const outsideLeaveEvent = createEvent.dragLeave(dropzone!);
+    Object.defineProperty(outsideLeaveEvent, 'relatedTarget', { value: document.body });
+    fireEvent(dropzone!, outsideLeaveEvent);
+    expect(dropzone!.className).not.toMatch(/dropzoneActive/);
 
     const file = new File(['img'], 'dropped.png', { type: 'image/png' });
     fireEvent.dragOver(dropzone!);
     fireEvent.drop(dropzone!, { dataTransfer: { files: [file] } });
 
     expect(onFilesSelected).toHaveBeenCalledWith([file]);
+  });
+
+  it('exposes focus-visible proxy styling on file-input labels in CSS and adjacent DOM order', async () => {
+    const emptyCss = readFileSync(resolve('src/components/EmptyWorkbench.module.css'), 'utf8');
+    const cameraCss = readFileSync(resolve('src/components/CameraCapture.module.css'), 'utf8');
+
+    expect(emptyCss).toMatch(/\.fileLabel:has\(\+\s*\.hiddenInput:focus-visible\)\s*\{[\s\S]*?outline:\s*var\(--focus-ring\)/);
+    expect(cameraCss).toMatch(/\.shutter:has\(\+\s*\.hiddenInput:focus-visible\)\s*\{[\s\S]*?outline:\s*var\(--focus-ring\)/);
+
+    render(<EmptyWorkbench onOpenCamera={vi.fn()} onFilesSelected={vi.fn()} />);
+    const emptyLabel = screen.getByText('Choose photos');
+    const emptyInput = screen.getByLabelText('Choose photos');
+    expect(emptyLabel.nextElementSibling).toBe(emptyInput);
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockRejectedValue(new DOMException('Denied', 'NotAllowedError')),
+      },
+    });
+    render(<CameraCapture onCaptureFile={vi.fn()} onFallbackFiles={vi.fn()} onClose={vi.fn()} />);
+    const cameraLabel = await screen.findByText('Choose photo');
+    const cameraInput = screen.getByLabelText('Choose photo');
+    expect(cameraLabel.nextElementSibling).toBe(cameraInput);
   });
 
   it('shows actionable fallback when camera API is unavailable or permission denied', async () => {
@@ -104,6 +154,63 @@ describe('Workbench shell, empty state, camera fallback, and announcer', () => {
 
     unmount();
     expect(stopTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets and re-acquires stream cleanly when useCameraStream active prop toggles', async () => {
+    const stopTrack1 = vi.fn();
+    const stopTrack2 = vi.fn();
+    const stream1 = { getTracks: () => [{ stop: stopTrack1 }] } as unknown as MediaStream;
+    const stream2 = { getTracks: () => [{ stop: stopTrack2 }] } as unknown as MediaStream;
+
+    let resolveSecond!: (value: MediaStream) => void;
+    const secondPromise = new Promise<MediaStream>((resolve) => {
+      resolveSecond = resolve;
+    });
+
+    const getUserMedia = vi
+      .fn()
+      .mockResolvedValueOnce(stream1)
+      .mockReturnValueOnce(secondPromise);
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+
+    const { result, rerender, unmount } = renderHook(
+      ({ active }: { active: boolean }) => useCameraStream(active),
+      { initialProps: { active: true } },
+    );
+
+    expect(result.current.status).toBe('loading');
+    await vi.waitFor(() => {
+      expect(result.current.status).toBe('ready');
+    });
+    expect(result.current.stream).toBe(stream1);
+
+    rerender({ active: false });
+    expect(stopTrack1).toHaveBeenCalledTimes(1);
+    expect(result.current).toEqual({
+      stream: null,
+      status: 'unavailable',
+      errorMessage: null,
+    });
+
+    rerender({ active: true });
+    expect(result.current).toEqual({
+      stream: null,
+      status: 'loading',
+      errorMessage: null,
+    });
+
+    resolveSecond(stream2);
+    await vi.waitFor(() => {
+      expect(result.current.status).toBe('ready');
+    });
+    expect(result.current.stream).toBe(stream2);
+
+    unmount();
+    expect(stopTrack2).toHaveBeenCalledTimes(1);
   });
 
   it('exposes TopBar Save PDF action and centralized LiveAnnouncer regions', async () => {

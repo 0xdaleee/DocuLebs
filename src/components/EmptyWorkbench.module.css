@@ -59,6 +59,11 @@
   cursor: pointer;
 }
 
+.fileLabel:has(+ .hiddenInput:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
 .hiddenInput {
   position: absolute;
   width: 1px;
