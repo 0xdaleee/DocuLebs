@@ -136,8 +136,8 @@ export function warpPerspective(
   const leftH = Math.hypot(srcPx[3].x - srcPx[0].x, srcPx[3].y - srcPx[0].y);
   const rightH = Math.hypot(srcPx[2].x - srcPx[1].x, srcPx[2].y - srcPx[1].y);
 
-  let outW = Math.round(Math.max(topW, botW));
-  let outH = Math.round(Math.max(leftH, rightH));
+  let outW = Math.round(Math.max(topW, botW)) + 1;
+  let outH = Math.round(Math.max(leftH, rightH)) + 1;
 
   // Guard degenerate quads cleanly by falling back to source image
   if (outW < 4 || outH < 4) {

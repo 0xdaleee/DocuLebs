@@ -120,10 +120,8 @@ describe('applyFilter & processPageSync', () => {
       filter: { preset: 'original', brightness: 20, contrast: 0 },
       maxOutputEdge: 1000,
     });
-    // warpPerspective computes output span over [0..width-1] x [0..height-1] (99x79 for 100x80 FULL_QUAD),
-    // which 90deg rotation transposes to 79x99.
-    expect(darker.width).toBe(79);
-    expect(darker.height).toBe(99);
+    expect(darker.width).toBe(80);
+    expect(darker.height).toBe(100);
     expect(brighter.data[0]).toBeGreaterThan(darker.data[0]);
   });
 
