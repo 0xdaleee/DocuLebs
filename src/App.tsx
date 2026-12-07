@@ -206,6 +206,8 @@ function DocuLensWorkbench({
   const saveDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const saveSeqRef = useRef(0);
+  const openSeqRef = useRef(0);
+  const sessionEpochRef = useRef(0);
   const docCreatedAtRef = useRef<Map<string, number>>(new Map());
   const persistedDocIdsRef = useRef<Set<string>>(new Set());
   const persistedBlobsRef = useRef<Map<string, Map<string, Blob>>>(new Map());
@@ -237,7 +239,9 @@ function DocuLensWorkbench({
 
   useUnsavedGuard(
     state.saveStatus === 'saving' ||
-      (!storageAvailable && state.pages.length > 0 && state.hasUnexportedChanges),
+      ((!storageAvailable || state.saveStatus === 'error') &&
+        state.pages.length > 0 &&
+        state.hasUnexportedChanges),
   );
 
   const syncCoverUrls = useCallback((docs: DocumentSummary[]) => {
@@ -508,6 +512,10 @@ function DocuLensWorkbench({
     if (saveDebounceTimerRef.current) {
       clearTimeout(saveDebounceTimerRef.current);
       saveDebounceTimerRef.current = null;
+      pendingSaveKindRef.current = null;
+      await performSave(stateRef.current);
+    } else if (pendingSaveKindRef.current !== null) {
+      pendingSaveKindRef.current = null;
       await performSave(stateRef.current);
     } else {
       await saveChainRef.current;
@@ -709,9 +717,11 @@ function DocuLensWorkbench({
 
   const handleFilesSelected = useCallback(
     async (files: File[]) => {
+      const epoch = sessionEpochRef.current;
       setCameraOpen(false);
       setIsComparing(false);
       const { imported, errors } = await fileIngester(files);
+      if (epoch !== sessionEpochRef.current || unmountedRef.current) return;
       if (errors.length > 0) {
         setAlertMessage(errors.join(' '));
       }
@@ -720,19 +730,23 @@ function DocuLensWorkbench({
       let activeDocTitle = stateRef.current.documentTitle;
 
       for (const item of imported) {
-        if (!activeDocId) {
-          activeDocId = createId('doc');
-          activeDocTitle = activeDocTitle || formatDefaultDocTitle();
-        }
+        if (epoch !== sessionEpochRef.current || unmountedRef.current) break;
         const id = createId('page');
         let quad = cloneQuad(FALLBACK_QUAD);
         let usedFallback = true;
         try {
           const detection = await ownedProcessor.detectCorners(item.previewRaw);
+          if (epoch !== sessionEpochRef.current || unmountedRef.current) break;
           quad = detection.quad;
           usedFallback = detection.usedFallback;
         } catch {
+          if (epoch !== sessionEpochRef.current || unmountedRef.current) break;
           setAlertMessage('Auto-detect failed on one page. Adjust corners manually.');
+        }
+
+        if (!activeDocId) {
+          activeDocId = createId('doc');
+          activeDocTitle = activeDocTitle || formatDefaultDocTitle();
         }
         const newPage: PageRecord = {
           id,
@@ -822,15 +836,21 @@ function DocuLensWorkbench({
   };
 
   const handleBackToLibrary = async () => {
+    openSeqRef.current += 1;
+    sessionEpochRef.current += 1;
     setCameraOpen(false);
     setIsComparing(false);
     await flushPendingSave();
     try {
       await refreshLibrary();
     } catch {
-      setAlertMessage('Could not refresh saved documents.');
+      if (!unmountedRef.current) {
+        setAlertMessage('Could not refresh saved documents.');
+      }
     }
-    setActiveView('library');
+    if (!unmountedRef.current) {
+      setActiveView('library');
+    }
   };
 
   const resetWorkbenchSession = useCallback(() => {
@@ -840,6 +860,8 @@ function DocuLensWorkbench({
     }
     pendingSaveKindRef.current = null;
     saveSeqRef.current += 1;
+    openSeqRef.current += 1;
+    sessionEpochRef.current += 1;
     latestSeqByPageRef.current.clear();
     enhanceAssetKeyRef.current.clear();
     enhanceSeqRef.current.clear();
@@ -855,74 +877,120 @@ function DocuLensWorkbench({
 
   const handleOpenDocument = async (docId: string) => {
     if (!repo) return;
+    const openSeq = ++openSeqRef.current;
+    sessionEpochRef.current += 1;
     try {
       const loaded = await repo.getDocumentWithBlobs(docId);
+      if (openSeq !== openSeqRef.current || unmountedRef.current) return;
       if (!loaded) {
         setAlertMessage('Could not open document. It may have been removed.');
         await refreshLibrary();
         return;
       }
 
-      const cachedBlobs = new Map<string, Blob>();
-      const pages: PageRecord[] = [];
+      const preparedPages: Array<{
+        meta: StoredDocument['pages'][number];
+        sourceBlob: Blob | null;
+        previewSourceBlob: Blob | null;
+        renderedPreviewBlob: Blob | null;
+        thumbBlob: Blob | null;
+      }> = [];
 
       for (const meta of loaded.doc.pages) {
         const sourceBlob = loaded.blobs.get(meta.sourceBlobKey);
         if (!sourceBlob) {
-          pages.push({
-            id: meta.id,
-            sourceBlob: new Blob([], { type: 'image/jpeg' }),
-            sourceWidth: meta.sourceWidth,
-            sourceHeight: meta.sourceHeight,
-            previewSourceBlob: new Blob([], { type: 'image/jpeg' }),
-            quad: cloneQuad(meta.quad),
-            rotation: meta.rotation,
-            filter: { ...meta.filter },
-            renderedPreviewUrl: null,
-            thumbnailUrl: null,
-            renderedOriginalUrl: null,
-            filterThumbUrls: {},
-            thumbBlob: null,
+          preparedPages.push({
+            meta,
+            sourceBlob: null,
+            previewSourceBlob: null,
             renderedPreviewBlob: null,
-            renderSeq: 0,
-            status: 'error',
-            errorMessage: 'Saved image data is missing for this page. Delete or re-scan it.',
+            thumbBlob: null,
           });
           continue;
         }
 
         const renderedPreviewBlob = loaded.blobs.get(meta.previewBlobKey) ?? null;
         const thumbBlob = loaded.blobs.get(meta.thumbBlobKey) ?? renderedPreviewBlob;
-        const previewUrl = renderedPreviewBlob ? URL.createObjectURL(renderedPreviewBlob) : null;
-        const thumbnailUrl = thumbBlob ? URL.createObjectURL(thumbBlob) : null;
         const previewSourceBlob = await derivePreviewSourceBlob(
           sourceBlob,
           meta.sourceWidth,
           meta.sourceHeight,
         );
-
-        cachedBlobs.set(meta.sourceBlobKey, sourceBlob);
-        if (renderedPreviewBlob) cachedBlobs.set(meta.previewBlobKey, renderedPreviewBlob);
-        if (thumbBlob) cachedBlobs.set(meta.thumbBlobKey, thumbBlob);
-
-        pages.push({
-          id: meta.id,
+        if (openSeq !== openSeqRef.current || unmountedRef.current) return;
+        preparedPages.push({
+          meta,
           sourceBlob,
-          sourceWidth: meta.sourceWidth,
-          sourceHeight: meta.sourceHeight,
           previewSourceBlob,
-          quad: cloneQuad(meta.quad),
-          rotation: meta.rotation,
-          filter: { ...meta.filter },
-          renderedPreviewUrl: previewUrl,
-          thumbnailUrl,
-          renderedOriginalUrl: null,
-          filterThumbUrls: {},
-          thumbBlob,
           renderedPreviewBlob,
-          renderSeq: previewUrl ? 1 : 0,
-          status: 'ready',
+          thumbBlob,
         });
+      }
+
+      if (openSeq !== openSeqRef.current || unmountedRef.current) return;
+
+      const cachedBlobs = new Map<string, Blob>();
+      const pages: PageRecord[] = [];
+      const createdUrls: string[] = [];
+
+      try {
+        for (const item of preparedPages) {
+          const { meta, sourceBlob, previewSourceBlob, renderedPreviewBlob, thumbBlob } = item;
+          if (!sourceBlob || !previewSourceBlob) {
+            pages.push({
+              id: meta.id,
+              sourceBlob: new Blob([], { type: 'image/jpeg' }),
+              sourceWidth: meta.sourceWidth,
+              sourceHeight: meta.sourceHeight,
+              previewSourceBlob: new Blob([], { type: 'image/jpeg' }),
+              quad: cloneQuad(meta.quad),
+              rotation: meta.rotation,
+              filter: { ...meta.filter },
+              renderedPreviewUrl: null,
+              thumbnailUrl: null,
+              renderedOriginalUrl: null,
+              filterThumbUrls: {},
+              thumbBlob: null,
+              renderedPreviewBlob: null,
+              renderSeq: 0,
+              status: 'error',
+              errorMessage: 'Saved image data is missing for this page. Delete or re-scan it.',
+            });
+            continue;
+          }
+
+          const previewUrl = renderedPreviewBlob ? URL.createObjectURL(renderedPreviewBlob) : null;
+          if (previewUrl) createdUrls.push(previewUrl);
+          const thumbnailUrl = thumbBlob ? URL.createObjectURL(thumbBlob) : null;
+          if (thumbnailUrl) createdUrls.push(thumbnailUrl);
+
+          cachedBlobs.set(meta.sourceBlobKey, sourceBlob);
+          if (renderedPreviewBlob) cachedBlobs.set(meta.previewBlobKey, renderedPreviewBlob);
+          if (thumbBlob) cachedBlobs.set(meta.thumbBlobKey, thumbBlob);
+
+          pages.push({
+            id: meta.id,
+            sourceBlob,
+            sourceWidth: meta.sourceWidth,
+            sourceHeight: meta.sourceHeight,
+            previewSourceBlob,
+            quad: cloneQuad(meta.quad),
+            rotation: meta.rotation,
+            filter: { ...meta.filter },
+            renderedPreviewUrl: previewUrl,
+            thumbnailUrl,
+            renderedOriginalUrl: null,
+            filterThumbUrls: {},
+            thumbBlob,
+            renderedPreviewBlob,
+            renderSeq: previewUrl ? 1 : 0,
+            status: 'ready',
+          });
+        }
+      } catch (err) {
+        for (const url of createdUrls) {
+          safeRevokeUrl(url);
+        }
+        throw err;
       }
 
       persistedDocIdsRef.current.add(loaded.doc.id);
@@ -952,7 +1020,9 @@ function DocuLensWorkbench({
         }
       }
     } catch {
-      setAlertMessage('Could not load this document from local storage.');
+      if (openSeq === openSeqRef.current && !unmountedRef.current) {
+        setAlertMessage('Could not load this document from local storage.');
+      }
     }
   };
 
@@ -1020,7 +1090,7 @@ function DocuLensWorkbench({
         persistedDocIdsRef.current.delete(deletedId);
         persistedBlobsRef.current.delete(deletedId);
         if (stateRef.current.documentId === deletedId) {
-          dispatch({ type: 'RESET_SESSION' });
+          resetWorkbenchSession();
         }
         setLibraryDialog(null);
         await refreshLibrary();
@@ -1132,7 +1202,7 @@ function DocuLensWorkbench({
         canInstall={canInstall}
         onInstall={() => void promptInstall()}
         onNewScan={handleNewScan}
-        showLibraryBack={storageAvailable}
+        showLibraryBack={storageAvailable && activeView === 'workbench'}
         onBackToLibrary={() => void handleBackToLibrary()}
         documentTitle={state.documentTitle}
         onRenameTitle={handleRenameTitle}

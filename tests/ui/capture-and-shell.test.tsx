@@ -399,6 +399,20 @@ describe('Workbench shell, empty state, camera fallback, and announcer', () => {
       await vi.waitFor(() => {
         expect(installRes.current.canInstall).toBe(false);
       });
+
+      // Clears deferred event cleanly even when prompt() rejects
+      const rejectEvt = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+      };
+      rejectEvt.prompt = vi.fn().mockRejectedValue(new Error('Install cancelled'));
+      rejectEvt.userChoice = Promise.resolve({ outcome: 'dismissed' });
+      fireEvent(window, rejectEvt);
+      expect(installRes.current.canInstall).toBe(true);
+      await expect(installRes.current.promptInstall()).rejects.toThrow('Install cancelled');
+      await vi.waitFor(() => {
+        expect(installRes.current.canInstall).toBe(false);
+      });
     } finally {
       if (origOnLine) Object.defineProperty(Navigator.prototype, 'onLine', origOnLine);
     }

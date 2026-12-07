@@ -25,9 +25,12 @@ export function useInstallPrompt() {
 
   const promptInstall = useCallback(async () => {
     if (!deferred) return;
-    await deferred.prompt();
-    await deferred.userChoice;
-    setDeferred(null);
+    try {
+      await deferred.prompt();
+      await deferred.userChoice;
+    } finally {
+      setDeferred(null);
+    }
   }, [deferred]);
 
   return { canInstall: deferred !== null, promptInstall };

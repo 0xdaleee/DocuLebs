@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { Blob as NodeBlob } from 'node:buffer';
 import { StrictMode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocuLensApp } from '../../src/App';
@@ -537,6 +537,11 @@ describe('DocuLens v2 E2E integration (Smart Entry, Auto-Save, Compare, Library 
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/Device storage is full/i);
 
+    // Unsaved guard stays active while saveStatus === 'error' and unexported changes remain
+    const beforeUnloadErr = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    window.dispatchEvent(beforeUnloadErr);
+    expect(beforeUnloadErr.defaultPrevented).toBe(true);
+
     // Export still works cleanly despite storage quota error!
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save PDF' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Save PDF' }));
@@ -548,6 +553,10 @@ describe('DocuLens v2 E2E integration (Smart Entry, Auto-Save, Compare, Library 
         expect.objectContaining({ maxOutputEdge: MAX_SOURCE_EDGE }),
       );
     });
+
+    const afterExportUnload = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    window.dispatchEvent(afterExportUnload);
+    expect(afterExportUnload.defaultPrevented).toBe(false);
 
     // 3. Offline pill & Install app button wiring
     Object.defineProperty(Navigator.prototype, 'onLine', {
@@ -671,5 +680,213 @@ describe('DocuLens v2 E2E integration (Smart Entry, Auto-Save, Compare, Library 
       expect(loaded?.doc.pages).toHaveLength(1);
       expect(loaded?.doc.pages[0].id).toBe('p2');
     });
+  });
+
+  it('ignores stale concurrent handleOpenDocument completion without overwriting active document or leaking ObjectURLs', async () => {
+    const user = userEvent.setup();
+    const repo = createLibraryRepository(`v2-open-race-${Math.random()}`);
+    reposToClose.push(repo);
+    const pipeline = createMockPipeline();
+
+    const createObjectUrlSpy = vi.fn(() => pipeline.nextUrl());
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectUrlSpy,
+    });
+
+    const saveSimpleDoc = async (id: string, title: string, updatedAt: number) => {
+      const pageId = `${id}-p1`;
+      await repo.saveDocument(
+        {
+          id,
+          title,
+          folderId: null,
+          createdAt: 1000,
+          updatedAt,
+          pageCount: 1,
+          coverBlobKey: `${pageId}:thumb`,
+          pages: [
+            {
+              id: pageId,
+              sourceBlobKey: `${pageId}:source`,
+              previewBlobKey: `${pageId}:preview`,
+              thumbBlobKey: `${pageId}:thumb`,
+              sourceWidth: 400,
+              sourceHeight: 600,
+              quad: FALLBACK_QUAD,
+              rotation: 0,
+              filter: { preset: 'enhance', brightness: 0, contrast: 0 },
+            },
+          ],
+        },
+        new Map([
+          [`${pageId}:source`, new globalThis.Blob([`src-${id}`], { type: 'image/jpeg' })],
+          [`${pageId}:preview`, new globalThis.Blob([`prev-${id}`], { type: 'image/jpeg' })],
+          [`${pageId}:thumb`, new globalThis.Blob([`thumb-${id}`], { type: 'image/jpeg' })],
+        ]),
+      );
+    };
+
+    await saveSimpleDoc('doc-a', 'Doc A', 1000);
+    await saveSimpleDoc('doc-b', 'Doc B', 2000);
+
+    const origGetDoc = repo.getDocumentWithBlobs.bind(repo);
+    const loadedDocA = await origGetDoc('doc-a');
+    let resolveSlowA!: (val: Awaited<ReturnType<LibraryRepository['getDocumentWithBlobs']>>) => void;
+    const slowAPromise = new Promise<Awaited<ReturnType<LibraryRepository['getDocumentWithBlobs']>>>(
+      (resolve) => {
+        resolveSlowA = resolve;
+      },
+    );
+
+    vi.spyOn(repo, 'getDocumentWithBlobs').mockImplementation((docId: string) => {
+      if (docId === 'doc-a') return slowAPromise;
+      return origGetDoc(docId);
+    });
+
+    render(
+      <DocuLensApp
+        libraryRepo={repo}
+        processor={pipeline.mockProcessor}
+        fileIngester={pipeline.mockIngester}
+        rawLoader={pipeline.mockRawLoader}
+        blobEncoder={pipeline.mockEncoder}
+        downloadBlob={pipeline.mockDownload}
+      />,
+    );
+
+    const docABtn = await screen.findByRole('button', { name: 'Doc A' });
+    const docBBtn = await screen.findByRole('button', { name: 'Doc B' });
+
+    // Start opening Doc A (slow), then immediately open Doc B (fast)
+    await user.click(docABtn);
+    await user.click(docBBtn);
+
+    const titleInput = (await screen.findByLabelText('Document title')) as HTMLInputElement;
+    expect(titleInput.value).toBe('Doc B');
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('aside label img')).toHaveLength(5);
+    });
+    const urlCallsBeforeSlowA = createObjectUrlSpy.mock.calls.length;
+
+    // Resolve slow Doc A later -> must NOT overwrite Doc B or allocate any ObjectURLs
+    await act(async () => {
+      resolveSlowA(loadedDocA);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect((screen.getByLabelText('Document title') as HTMLInputElement).value).toBe('Doc B');
+    expect(createObjectUrlSpy.mock.calls.length).toBe(urlCallsBeforeSlowA);
+  });
+
+  it('aborts in-flight handleFilesSelected cleanly on Clear session and Back to Library without resurrecting pages or leaking URLs', async () => {
+    const user = userEvent.setup();
+    const repo = createLibraryRepository(`v2-ingest-race-${Math.random()}`);
+    reposToClose.push(repo);
+    const pipeline = createMockPipeline();
+
+    const createObjectUrlSpy = vi.fn(() => pipeline.nextUrl());
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectUrlSpy,
+    });
+
+    let blockNextDetect = false;
+    let resolveSlowDetect!: (val: {
+      quad: typeof FALLBACK_QUAD;
+      confidence: number;
+      usedFallback: boolean;
+    }) => void;
+
+    vi.spyOn(pipeline.mockProcessor, 'detectCorners').mockImplementation(() => {
+      if (blockNextDetect) {
+        blockNextDetect = false;
+        return new Promise((resolve) => {
+          resolveSlowDetect = resolve;
+        });
+      }
+      return Promise.resolve({
+        quad: FALLBACK_QUAD,
+        confidence: 0.9,
+        usedFallback: false,
+      });
+    });
+
+    render(
+      <DocuLensApp
+        libraryRepo={repo}
+        processor={pipeline.mockProcessor}
+        fileIngester={pipeline.mockIngester}
+        rawLoader={pipeline.mockRawLoader}
+        blobEncoder={pipeline.mockEncoder}
+        downloadBlob={pipeline.mockDownload}
+      />,
+    );
+
+    // 1. Add initial page so Clear session is available, wait for initial auto-save
+    const initialInput = (await screen.findByLabelText('Choose photos')) as HTMLInputElement;
+    await user.upload(initialInput, new File(['p1'], 'first.jpg', { type: 'image/jpeg' }));
+    expect(await screen.findByText('Saved locally')).toBeInTheDocument();
+
+    // 2. Start uploading second.jpg with slow detectCorners, then click Clear session mid-flight
+    blockNextDetect = true;
+    const addInput = screen.getByLabelText('Add photos') as HTMLInputElement;
+    await user.upload(addInput, new File(['p2'], 'second.jpg', { type: 'image/jpeg' }));
+
+    await waitFor(() => {
+      expect(pipeline.mockProcessor.detectCorners).toHaveBeenCalledTimes(2);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Clear session' }));
+    expect(await screen.findByText('Scan a document')).toBeInTheDocument();
+    const urlsAfterClear = createObjectUrlSpy.mock.calls.length;
+
+    // Resolve stale detectCorners -> must NOT resurrect page or allocate ObjectURLs
+    await act(async () => {
+      resolveSlowDetect({ quad: FALLBACK_QUAD, confidence: 0.9, usedFallback: false });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Scan a document')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Document title')).toBeNull();
+    expect(createObjectUrlSpy.mock.calls.length).toBe(urlsAfterClear);
+
+    // 3. Also test Back to Library interrupting an in-flight upload
+    await user.upload(
+      screen.getByLabelText('Choose photos') as HTMLInputElement,
+      new File(['a'], 'alpha.jpg', { type: 'image/jpeg' }),
+    );
+    expect(await screen.findByText('Saved locally')).toBeInTheDocument();
+
+    blockNextDetect = true;
+    await user.upload(
+      screen.getByLabelText('Add photos') as HTMLInputElement,
+      new File(['b'], 'beta.jpg', { type: 'image/jpeg' }),
+    );
+    await waitFor(() => {
+      expect(pipeline.mockProcessor.detectCorners).toHaveBeenCalledTimes(4);
+    });
+
+    await user.click(screen.getByRole('button', { name: '← Library' }));
+    expect(await screen.findByRole('button', { name: 'New scan' })).toBeInTheDocument();
+    const urlsAfterBack = createObjectUrlSpy.mock.calls.length;
+
+    await act(async () => {
+      resolveSlowDetect({ quad: FALLBACK_QUAD, confidence: 0.9, usedFallback: false });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('button', { name: 'New scan' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Document title')).toBeNull();
+    expect(createObjectUrlSpy.mock.calls.length).toBe(urlsAfterBack);
+    const docs = await repo.listDocuments();
+    // Second doc (alpha) must still have only 1 page (beta was aborted)
+    expect(docs[0].pageCount).toBe(1);
   });
 });
