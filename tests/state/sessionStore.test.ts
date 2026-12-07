@@ -223,6 +223,100 @@ describe('sessionReducer & ObjectUrlRegistry', () => {
       'useSession must be used inside SessionProvider',
     );
   });
+
+  it('handles LOAD_DOCUMENT, SET_DOCUMENT_META, SET_SAVE_STATUS, and revokes :source/:original/:fthumb:* URLs cleanly', () => {
+    const { spy: revokeSpy, restore } = spyRevokeObjectUrl();
+    cleanups.push(restore);
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(SessionProvider, null, children);
+
+    const { result, unmount } = renderHook(() => useSession(), { wrapper });
+
+    act(() => {
+      result.current.dispatch({
+        type: 'LOAD_DOCUMENT',
+        documentId: 'doc-1',
+        documentTitle: 'Scan 1',
+        folderId: 'folder-a',
+        pages: [
+          {
+            ...makePage('p1'),
+            renderedPreviewUrl: 'blob:p1-prev',
+            thumbnailUrl: 'blob:p1-thumb',
+            renderedOriginalUrl: 'blob:p1-orig',
+            filterThumbUrls: {
+              enhance: 'blob:p1-ft-enh',
+              bw: 'blob:p1-ft-bw',
+            },
+          },
+        ],
+      });
+    });
+
+    expect(result.current.state.documentId).toBe('doc-1');
+    expect(result.current.state.documentTitle).toBe('Scan 1');
+    expect(result.current.state.folderId).toBe('folder-a');
+    expect(result.current.state.mode).toBe('enhance');
+    expect(result.current.state.saveStatus).toBe('saved');
+
+    act(() => {
+      result.current.urlRegistry.track('p1:source', 'blob:p1-src');
+      result.current.dispatch({
+        type: 'SET_DOCUMENT_META',
+        documentTitle: 'Renamed Scan',
+      });
+      result.current.dispatch({
+        type: 'SET_SAVE_STATUS',
+        saveStatus: 'saving',
+      });
+      result.current.dispatch({
+        type: 'SET_ORIGINAL_PREVIEW',
+        pageId: 'p1',
+        originalUrl: 'blob:p1-orig-2',
+      });
+      result.current.dispatch({
+        type: 'SET_FILTER_THUMBS',
+        pageId: 'p1',
+        filterThumbUrls: { enhance: 'blob:p1-ft-enh-2' },
+      });
+    });
+
+    expect(result.current.state.documentTitle).toBe('Renamed Scan');
+    expect(result.current.state.saveStatus).toBe('saving');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:p1-orig');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:p1-ft-enh');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:p1-ft-bw');
+
+    revokeSpy.mockClear();
+    act(() => {
+      result.current.dispatch({ type: 'REMOVE_PAGE', pageId: 'p1' });
+    });
+
+    expect(revokeSpy).toHaveBeenCalledWith('blob:p1-src');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:p1-prev');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:p1-thumb');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:p1-orig-2');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:p1-ft-enh-2');
+
+    // Late SET_ORIGINAL_PREVIEW and SET_FILTER_THUMBS for removed page must immediately revoke
+    revokeSpy.mockClear();
+    act(() => {
+      result.current.dispatch({
+        type: 'SET_ORIGINAL_PREVIEW',
+        pageId: 'p1',
+        originalUrl: 'blob:late-orig',
+      });
+      result.current.dispatch({
+        type: 'SET_FILTER_THUMBS',
+        pageId: 'p1',
+        filterThumbUrls: { enhance: 'blob:late-ft' },
+      });
+    });
+    expect(revokeSpy).toHaveBeenCalledWith('blob:late-orig');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:late-ft');
+
+    unmount();
+  });
 });
 
 describe('useUnsavedGuard', () => {

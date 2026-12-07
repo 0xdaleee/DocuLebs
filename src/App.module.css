@@ -26,3 +26,9 @@
     flex-direction: row;
   }
 }
+
+.loadingState {
+  margin: auto;
+  color: var(--ink-muted);
+  font-size: 0.9375rem;
+}

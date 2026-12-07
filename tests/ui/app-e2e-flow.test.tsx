@@ -126,6 +126,7 @@ describe('DocuLensApp end-to-end user flow', () => {
 
     render(
       <DocuLensApp
+        libraryRepo={null}
         processor={mockProcessor}
         fileIngester={mockIngester}
         rawLoader={mockRawLoader}
@@ -211,6 +212,7 @@ describe('DocuLensApp end-to-end user flow', () => {
 
     render(
       <DocuLensApp
+        libraryRepo={null}
         processor={mockProcessor}
         fileIngester={mockIngester}
         rawLoader={mockRawLoader}
@@ -310,6 +312,7 @@ describe('DocuLensApp end-to-end user flow', () => {
 
     render(
       <DocuLensApp
+        libraryRepo={null}
         processor={mockProcessor}
         fileIngester={mockIngester}
         rawLoader={mockRawLoader}
@@ -431,6 +434,7 @@ describe('DocuLensApp end-to-end user flow', () => {
 
     render(
       <DocuLensApp
+        libraryRepo={null}
         processor={mockProcessor}
         fileIngester={mockIngester}
         rawLoader={mockRawLoader}
