@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createWorkerProcessor, type WorkerLike } from '../../src/worker/processorClient';
 import {
   DEFAULT_FILTER_SETTINGS,
+  FILTER_THUMB_EDGE,
   FULL_QUAD,
   ProcessingCancelledError,
 } from '../../src/cv/types';
@@ -216,6 +217,49 @@ describe('createWorkerProcessor', () => {
     expect(worker.onmessage).toBeNull();
     expect(worker.onerror).toBeNull();
   });
+
+  it('generates and transfers all 5 filter thumbnails via generateFilterThumbnails RPC', async () => {
+    const worker = new MockWorker();
+    const client = createWorkerProcessor(() => worker, 5000);
+    const img = createSolidImage(20, 20, 200, 200, 200);
+
+    const promise = client.generateFilterThumbnails(
+      { image: img, quad: FULL_QUAD, rotation: 0, thumbEdge: 144 },
+      { cancelKey: 'thumbs:p1' },
+    );
+
+    const req = worker.posted[0] as { id: string; type: string; thumbEdge: number };
+    expect(req.type).toBe('generateFilterThumbnails');
+    expect(req.thumbEdge).toBe(144);
+    expect(worker.transfers[0]).toHaveLength(1);
+    expect(worker.transfers[0]?.[0]).toBeInstanceOf(ArrayBuffer);
+    expect(worker.transfers[0]?.[0]).not.toBe(img.data.buffer);
+
+    const makeEntry = (v: number) => ({
+      width: 10,
+      height: 10,
+      buffer: new Uint8ClampedArray(400).fill(v).buffer,
+    });
+    worker.emitMessage({
+      id: req.id,
+      ok: true,
+      result: {
+        enhance: makeEntry(255),
+        lighten: makeEntry(240),
+        bw: makeEntry(14),
+        grayscale: makeEntry(128),
+        original: makeEntry(200),
+      },
+    });
+
+    const thumbs = await promise;
+    expect(thumbs.enhance.data[0]).toBe(255);
+    expect(thumbs.lighten.data[0]).toBe(240);
+    expect(thumbs.bw.data[0]).toBe(14);
+    expect(thumbs.grayscale.data[0]).toBe(128);
+    expect(thumbs.original.data[0]).toBe(200);
+    client.dispose();
+  });
 });
 
 describe('cv.worker', () => {
@@ -294,6 +338,47 @@ describe('cv.worker', () => {
       expect(errRes.ok).toBe(false);
       expect(typeof errRes.error).toBe('string');
       expect(errRes.error.length).toBeGreaterThan(0);
+
+      // 4. generateFilterThumbnails with 5-buffer transfer list
+      const thumbBuf = new Uint8ClampedArray(img.data).buffer;
+      handler!({
+        data: {
+          id: 'w-4',
+          type: 'generateFilterThumbnails',
+          width: 8,
+          height: 8,
+          buffer: thumbBuf,
+          quad: FULL_QUAD,
+          rotation: 0,
+          thumbEdge: FILTER_THUMB_EDGE,
+        },
+      } as MessageEvent);
+
+      expect(postMessageMock).toHaveBeenCalledTimes(4);
+      const [thumbRes, thumbTransfer] = postMessageMock.mock.calls[3];
+      expect(thumbRes.id).toBe('w-4');
+      expect(thumbRes.ok).toBe(true);
+      expect(Object.keys(thumbRes.result).sort()).toEqual([
+        'bw',
+        'enhance',
+        'grayscale',
+        'lighten',
+        'original',
+      ]);
+      for (const key of ['enhance', 'lighten', 'bw', 'grayscale', 'original'] as const) {
+        expect(thumbRes.result[key].width).toBeGreaterThan(0);
+        expect(thumbRes.result[key].height).toBeGreaterThan(0);
+        expect(thumbRes.result[key].buffer).toBeInstanceOf(ArrayBuffer);
+      }
+      expect(thumbTransfer).toHaveLength(5);
+      expect(new Set(thumbTransfer).size).toBe(5);
+      expect(thumbTransfer).toEqual([
+        thumbRes.result.enhance.buffer,
+        thumbRes.result.lighten.buffer,
+        thumbRes.result.bw.buffer,
+        thumbRes.result.grayscale.buffer,
+        thumbRes.result.original.buffer,
+      ]);
     } finally {
       globalThis.onmessage = originalOnMessage;
     }

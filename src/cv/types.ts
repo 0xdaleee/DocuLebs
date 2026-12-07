@@ -69,6 +69,10 @@ export interface ProcessPageOptions {
 export interface DocumentProcessor {
   detectCorners(image: RawImage): Promise<CornerDetectionResult>;
   processPage(params: ProcessPageParams, options?: ProcessPageOptions): Promise<RawImage>;
+  generateFilterThumbnails(
+    params: GenerateThumbnailsParams,
+    options?: ProcessPageOptions,
+  ): Promise<FilterThumbnailSet>;
   dispose(): void;
 }
 
