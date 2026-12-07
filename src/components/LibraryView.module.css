@@ -14,6 +14,7 @@
 }
 
 .rail {
+  flex-shrink: 0;
   background: var(--surface-rail);
   border-block-end: 1px solid var(--border-hairline);
   padding: 0.375rem 0.5rem;
@@ -99,18 +100,22 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  inline-size: var(--target-size);
+  block-size: var(--target-size);
   background: var(--surface-elevated);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
-  padding: 0.25rem 0.4375rem;
+  padding: 0;
   font-size: 0.875rem;
   line-height: 1;
   color: var(--alert-crimson);
-  opacity: 0;
+  opacity: 0.65;
 }
 
 .folderRow:hover .folderDeleteBtn,
-.folderRow:focus-within .folderDeleteBtn {
+.folderRow:focus-within .folderDeleteBtn,
+.folderDeleteBtn:hover,
+.folderDeleteBtn:focus-visible {
   opacity: 1;
 }
 
@@ -131,6 +136,9 @@
 .content {
   flex: 1;
   min-inline-size: 0;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 1rem;
   display: flex;
   flex-direction: column;
@@ -368,6 +376,7 @@
 }
 
 .storageBar {
+  flex-shrink: 0;
   background: var(--surface-rail);
   border-block-start: 1px solid var(--border-hairline);
   padding: 0.625rem 1rem max(0.625rem, env(safe-area-inset-bottom, 0px));
@@ -457,6 +466,10 @@
     scroll-snap-align: none;
   }
 
+  .folderItem:has(> .folderBtn) {
+    padding-inline-end: calc(var(--target-size) + 0.25rem);
+  }
+
   .folderBtn {
     inline-size: 100%;
     flex: 1 1 auto;
@@ -532,11 +545,16 @@
     outline-offset: -2px;
   }
 
+  .folderDeleteBtn {
+    opacity: 1;
+  }
+
   .storageTrack {
     border: 1px solid CanvasText;
   }
 
   .storageFill {
+    forced-color-adjust: none;
     background: Highlight;
   }
 }

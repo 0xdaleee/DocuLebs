@@ -8,6 +8,9 @@ import type { DocumentSummary, StoredFolder } from '../../src/storage/libraryDb'
 
 afterEach(() => cleanup());
 
+const CURRENT_YEAR = new Date().getFullYear();
+const PRIOR_YEAR = CURRENT_YEAR - 2;
+
 const folders: StoredFolder[] = [
   { id: 'f-calc', name: 'Calculus', createdAt: 1 },
   { id: 'f-rec', name: 'Receipts', createdAt: 2 },
@@ -19,7 +22,7 @@ const docs: DocumentSummary[] = [
     title: 'Calc HW4',
     folderId: 'f-calc',
     createdAt: 1000,
-    updatedAt: new Date(2026, 11, 7).getTime(),
+    updatedAt: new Date(CURRENT_YEAR, 11, 7).getTime(),
     pageCount: 3,
     coverBlobKey: 'p1:thumb',
     coverBlob: null,
@@ -30,7 +33,7 @@ const docs: DocumentSummary[] = [
     title: 'Grocery Receipt',
     folderId: null,
     createdAt: 2000,
-    updatedAt: new Date(2026, 11, 6).getTime(),
+    updatedAt: new Date(CURRENT_YEAR, 11, 6).getTime(),
     pageCount: 1,
     coverBlobKey: null,
     coverBlob: null,
@@ -209,10 +212,20 @@ describe('LibraryView', () => {
   });
 
   it('renders cover images vs matte placeholders and separate metadata spans without middle dots', () => {
-    renderLibrary({ coverUrls: { d1: 'blob:cover-d1' } });
+    const priorYearDoc: DocumentSummary = {
+      ...docs[1],
+      id: 'd3',
+      title: 'Archive Tax Form',
+      updatedAt: new Date(PRIOR_YEAR, 11, 7).getTime(),
+    };
+
+    renderLibrary({
+      documents: [...docs, priorYearDoc],
+      coverUrls: { d1: 'blob:cover-d1' },
+    });
 
     const articles = screen.getAllByRole('article');
-    expect(articles).toHaveLength(2);
+    expect(articles).toHaveLength(3);
 
     const firstImg = articles[0].querySelector('img');
     expect(firstImg).not.toBeNull();
@@ -227,10 +240,12 @@ describe('LibraryView', () => {
     const metaParagraphs = articles.map((a) => a.querySelector('p'));
     expect(metaParagraphs[0]?.textContent).not.toContain('·');
     expect(metaParagraphs[1]?.textContent).not.toContain('·');
+    expect(metaParagraphs[2]?.textContent).not.toContain('·');
     expect(within(articles[0]).getByText('3 pages')).toBeInTheDocument();
     expect(within(articles[1]).getByText('1 page')).toBeInTheDocument();
     expect(within(articles[0]).getByText('Dec 7')).toBeInTheDocument();
     expect(within(articles[1]).getByText('Dec 6')).toBeInTheDocument();
+    expect(within(articles[2]).getByText(`Dec 7, ${PRIOR_YEAR}`)).toBeInTheDocument();
   });
 
   it('renders empty library state when documents are empty and hides storage bar when storageUsage is null', async () => {
@@ -261,6 +276,10 @@ describe('LibraryView', () => {
     expect(css).toMatch(/\.card:has\(\.cardTrigger:focus-visible\)/);
     expect(css).toMatch(/@media\s*\(hover:\s*none\)/);
     expect(css).toMatch(/font-variant-numeric:\s*tabular-nums/);
+    expect(css).toMatch(/\.folderDeleteBtn\s*\{[\s\S]*?opacity:\s*0\.65/);
+    expect(css).toMatch(/\.folderItem:has\(>\s*\.folderBtn\)\s*\{[\s\S]*?padding-inline-end:/);
+    expect(css).toMatch(/\.content\s*\{[\s\S]*?min-block-size:\s*0;[\s\S]*?overflow-y:\s*auto/);
+    expect(css).toMatch(/@media\s*\(forced-colors:\s*active\)[\s\S]*?\.storageFill\s*\{[\s\S]*?forced-color-adjust:\s*none/);
 
     // Verify every var(--token) used in LibraryView.module.css exists in tokens.css
     const definedTokens = new Set(
