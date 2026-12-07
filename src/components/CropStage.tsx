@@ -3,6 +3,7 @@ import {
   useId,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -78,6 +79,7 @@ export function CropStage({
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [activeCorner, setActiveCorner] = useState<number | null>(null);
+  const [docAspect, setDocAspect] = useState(1);
 
   useEffect(() => {
     setActiveCorner(null);
@@ -96,6 +98,9 @@ export function CropStage({
       const swap = rotation === 90 || rotation === 270;
       const drawW = swap ? img.naturalHeight : img.naturalWidth;
       const drawH = swap ? img.naturalWidth : img.naturalHeight;
+      if (drawW > 0 && drawH > 0) {
+        setDocAspect(drawW / drawH);
+      }
       canvas.width = drawW;
       canvas.height = drawH;
       const ctx = canvas.getContext('2d');
@@ -224,24 +229,26 @@ export function CropStage({
   if (mode === 'enhance') {
     return (
       <div className={styles.stage}>
-        {status === 'error' ? (
-          <div className={styles.errorBox}>
-            <p>{errorMessage ?? 'Page processing failed.'}</p>
-            {onRetryProcessing ? (
-              <button type="button" className={styles.retryBtn} onClick={onRetryProcessing}>
-                Retry processing
-              </button>
-            ) : null}
-          </div>
-        ) : previewUrl ? (
-          <img
-            src={previewUrl}
-            alt="Processed document preview"
-            className={styles.previewImg}
-          />
-        ) : (
-          <p>Rendering preview...</p>
-        )}
+        <div className={styles.stageBounds}>
+          {status === 'error' ? (
+            <div className={styles.errorBox}>
+              <p>{errorMessage ?? 'Page processing failed.'}</p>
+              {onRetryProcessing ? (
+                <button type="button" className={styles.retryBtn} onClick={onRetryProcessing}>
+                  Retry processing
+                </button>
+              ) : null}
+            </div>
+          ) : previewUrl ? (
+            <img
+              src={previewUrl}
+              alt="Processed document preview"
+              className={styles.previewImg}
+            />
+          ) : (
+            <p>Rendering preview...</p>
+          )}
+        </div>
       </div>
     );
   }
@@ -259,49 +266,55 @@ export function CropStage({
       <p id={hintId} className="visually-hidden">
         Use arrow keys to move corner, hold Shift for fine adjustment.
       </p>
-      <div ref={frameRef} className={styles.frame}>
-        <canvas ref={canvasRef} className={styles.canvas} aria-label="Document crop canvas" />
-        <svg
-          className={styles.overlaySvg}
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          aria-hidden="true"
+      <div className={styles.stageBounds}>
+        <div
+          ref={frameRef}
+          className={styles.frame}
+          style={{ '--doc-aspect': String(docAspect) } as CSSProperties}
         >
-          <polygon className={styles.polygon} points={polygonPoints} />
-        </svg>
-
-        {projected.map((pt, i) => (
-          <button
-            key={CORNER_LABELS[i]}
-            type="button"
-            className={styles.handle}
-            aria-label={CORNER_LABELS[i]}
-            aria-describedby={hintId}
-            style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
-            onPointerDown={(e) => handlePointerDown(i, e)}
-            onPointerMove={(e) => handlePointerMove(i, e)}
-            onPointerUp={() => setActiveCorner(null)}
-            onPointerCancel={() => setActiveCorner(null)}
-            onLostPointerCapture={() => setActiveCorner(null)}
-            onKeyDown={(e) => handleKeyDown(i, e)}
-          >
-            <span className={styles.handleDot} aria-hidden="true" />
-          </button>
-        ))}
-
-        {activePt !== null ? (
-          <div
-            className={styles.loupe}
-            style={{
-              left: `${activePt.x * 100}%`,
-              top: `${activePt.y * 100}%`,
-              transform: `translate(${loupeTx}, ${loupeTy})`,
-            }}
+          <canvas ref={canvasRef} className={styles.canvas} aria-label="Document crop canvas" />
+          <svg
+            className={styles.overlaySvg}
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
             aria-hidden="true"
           >
-            <canvas ref={loupeCanvasRef} className={styles.loupeCanvas} />
-          </div>
-        ) : null}
+            <polygon className={styles.polygon} points={polygonPoints} />
+          </svg>
+
+          {projected.map((pt, i) => (
+            <button
+              key={CORNER_LABELS[i]}
+              type="button"
+              className={styles.handle}
+              aria-label={CORNER_LABELS[i]}
+              aria-describedby={hintId}
+              style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
+              onPointerDown={(e) => handlePointerDown(i, e)}
+              onPointerMove={(e) => handlePointerMove(i, e)}
+              onPointerUp={() => setActiveCorner(null)}
+              onPointerCancel={() => setActiveCorner(null)}
+              onLostPointerCapture={() => setActiveCorner(null)}
+              onKeyDown={(e) => handleKeyDown(i, e)}
+            >
+              <span className={styles.handleDot} aria-hidden="true" />
+            </button>
+          ))}
+
+          {activePt !== null ? (
+            <div
+              className={styles.loupe}
+              style={{
+                left: `${activePt.x * 100}%`,
+                top: `${activePt.y * 100}%`,
+                transform: `translate(${loupeTx}, ${loupeTy})`,
+              }}
+              aria-hidden="true"
+            >
+              <canvas ref={loupeCanvasRef} className={styles.loupeCanvas} />
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );

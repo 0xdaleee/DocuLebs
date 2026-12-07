@@ -85,7 +85,6 @@ function DocuLensWorkbench({
   const latestSeqByPageRef = useRef<Map<string, number>>(new Map());
   const isExportingRef = useRef(false);
   const pendingPoliteRef = useRef<string | null>(null);
-  const announceRafRef = useRef<number | null>(null);
 
   const ownedProcessor = useMemo(
     () => injectedProcessor ?? createWorkerProcessor(),
@@ -94,9 +93,6 @@ function DocuLensWorkbench({
 
   useEffect(() => {
     return () => {
-      if (announceRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(announceRafRef.current);
-      }
       if (!injectedProcessor) ownedProcessor.dispose();
     };
   }, [injectedProcessor, ownedProcessor]);
@@ -235,16 +231,18 @@ function DocuLensWorkbench({
   };
 
   const flushPendingPolite = useCallback(() => {
-    if (announceRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(announceRafRef.current);
-      announceRafRef.current = null;
-    }
     const pending = pendingPoliteRef.current;
     if (pending) {
       pendingPoliteRef.current = null;
       setPoliteMessage(pending);
     }
   }, []);
+
+  useEffect(() => {
+    if (!exportOpen) {
+      flushPendingPolite();
+    }
+  }, [exportOpen, flushPendingPolite]);
 
   const handleExportClose = useCallback(() => {
     setExportOpen(false);
@@ -300,12 +298,6 @@ function DocuLensWorkbench({
 
       dispatch({ type: 'MARK_EXPORTED' });
       setExportOpen(false);
-      if (typeof requestAnimationFrame === 'function') {
-        announceRafRef.current = requestAnimationFrame(() => {
-          announceRafRef.current = null;
-          flushPendingPolite();
-        });
-      }
     } catch {
       pendingPoliteRef.current = null;
       setExportError('Export failed. Try lowering quality or exporting fewer pages.');

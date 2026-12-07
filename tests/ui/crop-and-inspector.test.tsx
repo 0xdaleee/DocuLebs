@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -264,14 +264,97 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
     }
   });
 
-  it('enforces bounded mobile sizing CSS and 1.5rem padding without quickBar in CropStage.module.css', () => {
+  it('enforces container-type: size stageBounds, 100cqi/100cqb .frame sizing, and --doc-aspect alignment', () => {
     const css = readFileSync(resolve('src/components/CropStage.module.css'), 'utf8');
     expect(css).toMatch(/\.stage\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)[^}]*padding:\s*1\.5rem/s);
-    expect(css).toMatch(/\.frame\s*\{[^}]*min-inline-size:\s*0;[^}]*min-block-size:\s*0;[^}]*max-inline-size:\s*100%;[^}]*max-block-size:\s*100%/s);
-    expect(css).toMatch(/\.canvas\s*\{[^}]*max-inline-size:\s*100%;[^}]*max-block-size:\s*100%;[^}]*inline-size:\s*auto;[^}]*block-size:\s*auto/s);
+    expect(css).toMatch(
+      /\.stageBounds\s*\{[^}]*inline-size:\s*100%;[^}]*block-size:\s*100%;[^}]*min-inline-size:\s*0;[^}]*min-block-size:\s*0;[^}]*container-type:\s*size;/s,
+    );
+    expect(css).toMatch(
+      /\.frame\s*\{[^}]*inline-size:\s*min\(100cqi,\s*calc\(100cqb\s*\*\s*var\(--doc-aspect,\s*1\)\)\);[^}]*block-size:\s*min\(100cqb,\s*calc\(100cqi\s*\/\s*var\(--doc-aspect,\s*1\)\)\);/s,
+    );
+    expect(css).toMatch(/\.canvas\s*\{[^}]*inline-size:\s*100%;[^}]*block-size:\s*100%;/s);
     expect(css).toMatch(/\.previewImg\s*\{[^}]*max-inline-size:\s*100%;[^}]*max-block-size:\s*100%;[^}]*inline-size:\s*auto;[^}]*block-size:\s*auto/s);
     expect(css).not.toContain('100dvh - 14rem');
     expect(css).not.toContain('.quickBar');
+
+    const origCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const origRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    const origImage = globalThis.Image;
+    let lastImage: { onload: (() => void) | null; naturalWidth: number; naturalHeight: number } | null = null;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => 'blob:stage-doc'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+    globalThis.Image = class MockImage {
+      onload: (() => void) | null = null;
+      naturalWidth = 600;
+      naturalHeight = 800;
+      src = '';
+      constructor() {
+        lastImage = this;
+      }
+    } as unknown as typeof Image;
+
+    const getCtxSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+
+    try {
+      const blob = new Blob(['img'], { type: 'image/jpeg' });
+      const { rerender } = render(
+        <CropStage
+          sourceBlob={blob}
+          quad={FALLBACK_QUAD}
+          rotation={0}
+          mode="crop"
+          previewUrl={null}
+          onQuadChange={vi.fn()}
+        />,
+      );
+
+      const frame = screen.getByLabelText('Document crop canvas').parentElement!;
+      expect(frame.style.getPropertyValue('--doc-aspect')).toBe('1');
+
+      // Trigger load for 600x800 image at rotation=0 -> 0.75
+      act(() => {
+        lastImage!.onload?.();
+      });
+      expect(frame.style.getPropertyValue('--doc-aspect')).toBe('0.75');
+
+      // Rotate to 90 deg -> drawW=800, drawH=600 -> 800/600
+      rerender(
+        <CropStage
+          sourceBlob={blob}
+          quad={FALLBACK_QUAD}
+          rotation={90}
+          mode="crop"
+          previewUrl={null}
+          onQuadChange={vi.fn()}
+        />,
+      );
+      act(() => {
+        lastImage!.onload?.();
+      });
+      expect(Number(frame.style.getPropertyValue('--doc-aspect'))).toBeCloseTo(800 / 600, 6);
+    } finally {
+      getCtxSpy.mockRestore();
+      globalThis.Image = origImage;
+      if (origCreate) Object.defineProperty(URL, 'createObjectURL', origCreate);
+      else delete (URL as unknown as Record<string, unknown>).createObjectURL;
+      if (origRevoke) Object.defineProperty(URL, 'revokeObjectURL', origRevoke);
+      else delete (URL as unknown as Record<string, unknown>).revokeObjectURL;
+    }
   });
 
   it('renders error and retry action in enhance mode when status is error and has no quickBar buttons', async () => {

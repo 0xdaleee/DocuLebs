@@ -11,26 +11,28 @@
   overflow: hidden;
 }
 
-.frame {
-  position: relative;
-  display: inline-grid;
+.stageBounds {
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  container-type: size;
+  display: grid;
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
-  min-inline-size: 0;
-  min-block-size: 0;
-  max-inline-size: 100%;
-  max-block-size: 100%;
+}
+
+.frame {
+  position: relative;
+  inline-size: min(100cqi, calc(100cqb * var(--doc-aspect, 1)));
+  block-size: min(100cqb, calc(100cqi / var(--doc-aspect, 1)));
 }
 
 .canvas {
   display: block;
-  min-inline-size: 0;
-  min-block-size: 0;
-  max-inline-size: 100%;
-  max-block-size: 100%;
-  inline-size: auto;
-  block-size: auto;
+  inline-size: 100%;
+  block-size: 100%;
   border: 1px solid var(--border-hairline);
   background: var(--surface-elevated);
   touch-action: none;

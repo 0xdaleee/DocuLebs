@@ -335,7 +335,8 @@ describe('DocuLensApp end-to-end user flow', () => {
     expect(dialog.hasAttribute('open')).toBe(false);
     expect(screen.getByRole('status')).toBeVisible();
 
-    // 3. Repeat PDF export clears previous status first and re-announces "PDF saved" after close
+    // 3. Repeat PDF export clears previous status first and re-announces "PDF saved" after close without rAF
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
     exportGate = new Promise<void>((resolve) => {
       resolvePendingExport = resolve;
     });
@@ -349,6 +350,8 @@ describe('DocuLensApp end-to-end user flow', () => {
       expect(mockDownload).toHaveBeenCalledTimes(2);
       expect(screen.getByRole('status')).toHaveTextContent('PDF saved');
     });
+    expect(rafSpy).not.toHaveBeenCalled();
+    rafSpy.mockRestore();
   });
 
   it('ignores out-of-order renderPagePreview completions/errors and closes camera on Clear session', async () => {
