@@ -1,0 +1,130 @@
+.strip {
+  background: var(--surface-rail);
+  border-top: 1px solid var(--border-hairline);
+  padding: 0.5rem 0.75rem max(0.625rem, env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.addGroup {
+  display: flex;
+  gap: 0.375rem;
+  flex-shrink: 0;
+}
+
+.addBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.375rem 0.625rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.addBtn:has(+ .hiddenInput:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.hiddenInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.scroller {
+  list-style: none;
+  margin: 0;
+  padding: 0.125rem 0;
+  display: flex;
+  gap: 0.625rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.card {
+  scroll-snap-align: start;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 2px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+}
+
+.cardActive {
+  border-color: var(--reg-cobalt);
+}
+
+.thumbBtn {
+  border: none;
+  padding: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.thumbImg {
+  inline-size: 3.5rem;
+  block-size: 4.5rem;
+  object-fit: cover;
+  border: 1px solid var(--border-hairline);
+  background: var(--desk-canvas);
+}
+
+.thumbPlaceholder {
+  inline-size: 3.5rem;
+  block-size: 4.5rem;
+  display: grid;
+  place-items: center;
+  background: var(--desk-canvas);
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.pageNum {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.cardActions {
+  display: flex;
+  gap: 0.25rem;
+  justify-content: center;
+  opacity: 0;
+}
+
+.card:hover .cardActions,
+.card:focus-within .cardActions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .cardActions {
+    opacity: 1;
+  }
+}
+
+.miniBtn {
+  background: var(--surface-rail);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.125rem 0.375rem;
+  font-size: 0.75rem;
+}
+
+.deleteBtn {
+  color: var(--alert-crimson);
+}
