@@ -168,6 +168,56 @@ describe('sessionReducer & ObjectUrlRegistry', () => {
     unmount();
   });
 
+  it('immediately revokes late SET_RENDERED_PREVIEW URLs arriving after REMOVE_PAGE or RESET_SESSION', () => {
+    const { spy: revokeSpy, restore } = spyRevokeObjectUrl();
+    cleanups.push(restore);
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(SessionProvider, null, children);
+
+    const { result } = renderHook(() => useSession(), { wrapper });
+
+    act(() => {
+      result.current.dispatch({ type: 'ADD_PAGE', page: makePage('p1') });
+      result.current.dispatch({ type: 'ADD_PAGE', page: makePage('p2') });
+      result.current.dispatch({ type: 'REMOVE_PAGE', pageId: 'p1' });
+    });
+    revokeSpy.mockClear();
+
+    // Late render arrives for removed page p1 -> must be revoked immediately and ignored
+    act(() => {
+      result.current.dispatch({
+        type: 'SET_RENDERED_PREVIEW',
+        pageId: 'p1',
+        previewUrl: 'blob:late-p1-preview',
+        thumbnailUrl: 'blob:late-p1-thumb',
+        renderSeq: 99,
+      });
+    });
+
+    expect(revokeSpy).toHaveBeenCalledWith('blob:late-p1-preview');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:late-p1-thumb');
+    expect(result.current.state.pages.map((p) => p.id)).toEqual(['p2']);
+
+    // Same URL for preview and thumb should only revoke once, and RESET_SESSION invalidates p2
+    act(() => {
+      result.current.dispatch({ type: 'RESET_SESSION' });
+    });
+    revokeSpy.mockClear();
+
+    act(() => {
+      result.current.dispatch({
+        type: 'SET_RENDERED_PREVIEW',
+        pageId: 'p2',
+        previewUrl: 'blob:late-p2-shared',
+        thumbnailUrl: 'blob:late-p2-shared',
+        renderSeq: 100,
+      });
+    });
+
+    expect(revokeSpy).toHaveBeenCalledTimes(1);
+    expect(revokeSpy).toHaveBeenCalledWith('blob:late-p2-shared');
+  });
+
   it('throws when useSession is called outside SessionProvider', () => {
     expect(() => renderHook(() => useSession())).toThrow(
       'useSession must be used inside SessionProvider',

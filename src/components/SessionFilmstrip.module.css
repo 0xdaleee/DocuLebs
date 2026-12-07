@@ -127,6 +127,22 @@
   font-size: 0.75rem;
 }
 
+.miniBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .deleteBtn {
   color: var(--alert-crimson);
+}
+
+@container workbench (inline-size <= 40rem) {
+  .addGroup {
+    flex-direction: column;
+  }
+
+  .cardActions {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+  }
 }

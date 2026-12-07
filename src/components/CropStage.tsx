@@ -58,10 +58,6 @@ interface CropStageProps {
   status?: 'processing' | 'ready' | 'error';
   errorMessage?: string;
   onQuadChange: (quad: Quad) => void;
-  onAutoDetect: () => void;
-  onRotate: () => void;
-  onApplyCrop: () => void;
-  onEditCrop: () => void;
   onRetryProcessing?: () => void;
 }
 
@@ -75,10 +71,6 @@ export function CropStage({
   status = 'ready',
   errorMessage,
   onQuadChange,
-  onAutoDetect,
-  onRotate,
-  onApplyCrop,
-  onEditCrop,
   onRetryProcessing,
 }: CropStageProps) {
   const hintId = useId();
@@ -86,6 +78,10 @@ export function CropStage({
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [activeCorner, setActiveCorner] = useState<number | null>(null);
+
+  useEffect(() => {
+    setActiveCorner(null);
+  }, [mode, sourceBlob]);
 
   useEffect(() => {
     if (mode !== 'crop') return;
@@ -131,7 +127,7 @@ export function CropStage({
     if (activeCorner === null) return;
     const srcCanvas = canvasRef.current;
     const loupe = loupeCanvasRef.current;
-    if (!srcCanvas || !loupe || srcCanvas.width === 0) return;
+    if (!srcCanvas || !loupe || srcCanvas.width === 0 || srcCanvas.height === 0) return;
     const ctx = loupe.getContext('2d');
     if (!ctx) return;
     const pt = projected[activeCorner];
@@ -140,23 +136,34 @@ export function CropStage({
     const size = 112;
     const zoom = 2.5;
     const sampleSpan = size / zoom;
+    const halfSpan = sampleSpan / 2;
+    const rawSx = cx - halfSpan;
+    const rawSy = cy - halfSpan;
+    const sx = Math.max(0, rawSx);
+    const sy = Math.max(0, rawSy);
+    const sx2 = Math.min(srcCanvas.width, rawSx + sampleSpan);
+    const sy2 = Math.min(srcCanvas.height, rawSy + sampleSpan);
+    const sw = sx2 - sx;
+    const sh = sy2 - sy;
+
+    const rootStyle = getComputedStyle(document.documentElement);
+    const bg = rootStyle.getPropertyValue('--surface-elevated').trim() || '#FFFFFF';
+    const accent = rootStyle.getPropertyValue('--reg-cobalt').trim() || '#0E5CAD';
 
     loupe.width = size;
     loupe.height = size;
     ctx.clearRect(0, 0, size, size);
-    ctx.drawImage(
-      srcCanvas,
-      cx - sampleSpan / 2,
-      cy - sampleSpan / 2,
-      sampleSpan,
-      sampleSpan,
-      0,
-      0,
-      size,
-      size,
-    );
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, size, size);
+    if (sw > 0 && sh > 0) {
+      const dx = (sx - rawSx) * zoom;
+      const dy = (sy - rawSy) * zoom;
+      const dw = sw * zoom;
+      const dh = sh * zoom;
+      ctx.drawImage(srcCanvas, sx, sy, sw, sh, dx, dy, dw, dh);
+    }
 
-    ctx.strokeStyle = '#0E5CAD';
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(size / 2, 0);
@@ -196,6 +203,7 @@ export function CropStage({
   };
 
   const handleKeyDown = (index: number, e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     const step = e.shiftKey ? 0.002 : 0.01;
     const cur = projected[index];
     if (e.key === 'ArrowLeft') {
@@ -217,10 +225,10 @@ export function CropStage({
     return (
       <div className={styles.stage}>
         {status === 'error' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'center' }}>
+          <div className={styles.errorBox}>
             <p>{errorMessage ?? 'Page processing failed.'}</p>
             {onRetryProcessing ? (
-              <button type="button" className={styles.barPrimary} onClick={onRetryProcessing}>
+              <button type="button" className={styles.retryBtn} onClick={onRetryProcessing}>
                 Retry processing
               </button>
             ) : null}
@@ -234,14 +242,6 @@ export function CropStage({
         ) : (
           <p>Rendering preview...</p>
         )}
-        <div className={styles.quickBar}>
-          <button type="button" className={styles.barBtn} onClick={onEditCrop}>
-            Edit crop
-          </button>
-          <button type="button" className={styles.barBtn} onClick={onRotate}>
-            Rotate 90°
-          </button>
-        </div>
       </div>
     );
   }
@@ -249,6 +249,10 @@ export function CropStage({
   const polygonPoints = projected
     .map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`)
     .join(' ');
+
+  const activePt = activeCorner !== null ? projected[activeCorner] : null;
+  const loupeTx = activePt ? (activePt.x < 0.15 ? '0%' : activePt.x > 0.85 ? '-100%' : '-50%') : '-50%';
+  const loupeTy = activePt && activePt.y < 0.30 ? '30%' : '-130%';
 
   return (
     <div className={styles.stage}>
@@ -278,36 +282,26 @@ export function CropStage({
             onPointerMove={(e) => handlePointerMove(i, e)}
             onPointerUp={() => setActiveCorner(null)}
             onPointerCancel={() => setActiveCorner(null)}
+            onLostPointerCapture={() => setActiveCorner(null)}
             onKeyDown={(e) => handleKeyDown(i, e)}
           >
             <span className={styles.handleDot} aria-hidden="true" />
           </button>
         ))}
 
-        {activeCorner !== null ? (
+        {activePt !== null ? (
           <div
             className={styles.loupe}
             style={{
-              left: `${projected[activeCorner].x * 100}%`,
-              top: `${projected[activeCorner].y * 100}%`,
+              left: `${activePt.x * 100}%`,
+              top: `${activePt.y * 100}%`,
+              transform: `translate(${loupeTx}, ${loupeTy})`,
             }}
             aria-hidden="true"
           >
             <canvas ref={loupeCanvasRef} className={styles.loupeCanvas} />
           </div>
         ) : null}
-      </div>
-
-      <div className={styles.quickBar}>
-        <button type="button" className={styles.barBtn} onClick={onAutoDetect}>
-          Auto-detect
-        </button>
-        <button type="button" className={styles.barBtn} onClick={onRotate}>
-          Rotate 90°
-        </button>
-        <button type="button" className={styles.barPrimary} onClick={onApplyCrop}>
-          Apply crop
-        </button>
       </div>
     </div>
   );

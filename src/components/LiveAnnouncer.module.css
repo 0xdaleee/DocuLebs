@@ -1,0 +1,36 @@
+.statusRegion {
+  display: flex;
+  justify-content: center;
+}
+
+.statusPill {
+  margin: 0.25rem 1rem;
+  padding: 0.25rem 0.75rem;
+  background: var(--surface-rail);
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  color: var(--ink-muted);
+  font-size: 0.8125rem;
+}
+
+.alertBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 1rem;
+  background: var(--alert-surface);
+  border-bottom: 1px solid var(--alert-crimson);
+  color: var(--ink-primary);
+}
+
+.alertLabel {
+  color: var(--alert-crimson);
+}
+
+.dismissBtn {
+  background: transparent;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.625rem;
+}

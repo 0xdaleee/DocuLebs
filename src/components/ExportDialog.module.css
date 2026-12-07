@@ -68,3 +68,17 @@
   padding: 0.5rem 1rem;
   font-weight: 500;
 }
+
+.primaryBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.errorAlert {
+  padding: 0.625rem 0.75rem;
+  background: var(--alert-surface);
+  border: 1px solid var(--alert-crimson);
+  border-radius: var(--radius-sm);
+  color: var(--ink-primary);
+  font-size: 0.875rem;
+}

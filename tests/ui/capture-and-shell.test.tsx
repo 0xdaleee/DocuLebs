@@ -231,11 +231,17 @@ describe('Workbench shell, empty state, camera fallback, and announcer', () => {
     expect(screen.getByText('2 pages')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save PDF' }));
     expect(onOpenExport).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('status')).toHaveTextContent('PDF saved');
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('PDF saved');
+    expect(status).not.toHaveClass('visually-hidden');
+    expect(status).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent('Could not open photo.heic.');
 
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(onDismissAlert).toHaveBeenCalledTimes(1);
+
+    const announcerSrc = readFileSync(resolve('src/components/LiveAnnouncer.tsx'), 'utf8');
+    expect(announcerSrc).not.toContain('style=');
   });
 
   it('handles TopBar empty, singular, and processing states and hides null alert', async () => {

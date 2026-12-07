@@ -13,6 +13,7 @@ interface ExportDialogProps {
   open: boolean;
   pageCount: number;
   isExporting: boolean;
+  errorMessage?: string | null;
   onClose: () => void;
   onExport: (request: ExportRequest) => void;
 }
@@ -30,10 +31,13 @@ export function ExportDialog({
   open,
   pageCount,
   isExporting,
+  errorMessage = null,
   onClose,
   onExport,
 }: ExportDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const downloadBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
   const titleId = useId();
   const formatId = useId();
   const sizeId = useId();
@@ -45,12 +49,17 @@ export function ExportDialog({
   const [quality, setQuality] = useState(82);
   const [filename, setFilename] = useState(defaultDateFilename);
 
-  // Sync open prop with native showModal() / close()
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  // Sync open prop with native showModal() / close() and focus primary Download button on open
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
       dialog.showModal();
+      downloadBtnRef.current?.focus();
     } else if (!open && dialog.open) {
       dialog.close();
     }
@@ -63,7 +72,7 @@ export function ExportDialog({
 
     const handleClose = () => {
       dialog.returnValue = '';
-      onClose();
+      onCloseRef.current();
     };
     dialog.addEventListener('close', handleClose);
 
@@ -83,11 +92,16 @@ export function ExportDialog({
         }
         pressedOutside = false;
       };
+      const onPointerCancel = () => {
+        pressedOutside = false;
+      };
       dialog.addEventListener('pointerdown', onPointerDown);
       dialog.addEventListener('pointerup', onPointerUp);
+      dialog.addEventListener('pointercancel', onPointerCancel);
       cleanupSafariFallback = () => {
         dialog.removeEventListener('pointerdown', onPointerDown);
         dialog.removeEventListener('pointerup', onPointerUp);
+        dialog.removeEventListener('pointercancel', onPointerCancel);
       };
     }
 
@@ -95,7 +109,7 @@ export function ExportDialog({
       dialog.removeEventListener('close', handleClose);
       cleanupSafariFallback?.();
     };
-  }, [onClose]);
+  }, []);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -121,6 +135,12 @@ export function ExportDialog({
             Close
           </button>
         </div>
+
+        {errorMessage ? (
+          <div role="alert" className={styles.errorAlert}>
+            {errorMessage}
+          </div>
+        ) : null}
 
         <form onSubmit={handleSubmit} className={styles.field}>
           <div className={styles.field}>
@@ -198,6 +218,7 @@ export function ExportDialog({
               Cancel
             </button>
             <button
+              ref={downloadBtnRef}
               type="submit"
               className={styles.primaryBtn}
               autoFocus

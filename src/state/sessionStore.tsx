@@ -233,14 +233,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   if (!urlRegistryRef.current) {
     urlRegistryRef.current = new ObjectUrlRegistry();
   }
+  const activePageIdsRef = useRef<Set<string>>(new Set());
 
   const dispatch: Dispatch<SessionAction> = useMemo(() => {
     return (action) => {
-      if (action.type === 'REMOVE_PAGE') {
+      if (action.type === 'ADD_PAGE') {
+        activePageIdsRef.current.add(action.page.id);
+      } else if (action.type === 'REMOVE_PAGE') {
+        activePageIdsRef.current.delete(action.pageId);
         urlRegistryRef.current?.revokePage(action.pageId);
       } else if (action.type === 'RESET_SESSION') {
+        activePageIdsRef.current.clear();
         urlRegistryRef.current?.revokeAll();
       } else if (action.type === 'SET_RENDERED_PREVIEW') {
+        if (!activePageIdsRef.current.has(action.pageId)) {
+          safeRevokeObjectUrl(action.previewUrl);
+          if (action.thumbnailUrl !== action.previewUrl) {
+            safeRevokeObjectUrl(action.thumbnailUrl);
+          }
+          return;
+        }
         const accepted = urlRegistryRef.current?.trackPageRender(
           action.pageId,
           action.renderSeq,

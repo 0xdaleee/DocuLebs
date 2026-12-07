@@ -78,9 +78,14 @@ function DocuLensWorkbench({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [politeMessage, setPoliteMessage] = useState('');
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const renderCounterRef = useRef(0);
+  const latestSeqByPageRef = useRef<Map<string, number>>(new Map());
+  const isExportingRef = useRef(false);
+  const pendingPoliteRef = useRef<string | null>(null);
+  const announceRafRef = useRef<number | null>(null);
 
   const ownedProcessor = useMemo(
     () => injectedProcessor ?? createWorkerProcessor(),
@@ -89,6 +94,9 @@ function DocuLensWorkbench({
 
   useEffect(() => {
     return () => {
+      if (announceRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(announceRafRef.current);
+      }
       if (!injectedProcessor) ownedProcessor.dispose();
     };
   }, [injectedProcessor, ownedProcessor]);
@@ -100,9 +108,11 @@ function DocuLensWorkbench({
   const renderPagePreview = useCallback(
     async (page: Pick<PageRecord, 'id' | 'previewSourceBlob' | 'quad' | 'rotation' | 'filter'>) => {
       const seq = ++renderCounterRef.current;
+      latestSeqByPageRef.current.set(page.id, seq);
       dispatch({ type: 'SET_PAGE_STATUS', pageId: page.id, status: 'processing' });
       try {
         const raw = await rawLoader(page.previewSourceBlob);
+        if (latestSeqByPageRef.current.get(page.id) !== seq) return;
         const processed = await ownedProcessor.processPage(
           {
             image: raw,
@@ -113,7 +123,9 @@ function DocuLensWorkbench({
           },
           { cancelKey: page.id },
         );
+        if (latestSeqByPageRef.current.get(page.id) !== seq) return;
         const previewBlob = await blobEncoder(processed, 'image/jpeg', 0.86);
+        if (latestSeqByPageRef.current.get(page.id) !== seq) return;
         const previewUrl = URL.createObjectURL(previewBlob);
         const thumbUrl = URL.createObjectURL(previewBlob);
         dispatch({
@@ -125,6 +137,7 @@ function DocuLensWorkbench({
         });
       } catch (err) {
         if (err instanceof ProcessingCancelledError) return;
+        if (latestSeqByPageRef.current.get(page.id) !== seq) return;
         dispatch({
           type: 'SET_PAGE_STATUS',
           pageId: page.id,
@@ -221,9 +234,31 @@ function DocuLensWorkbench({
     void renderPagePreview(activePage);
   };
 
+  const flushPendingPolite = useCallback(() => {
+    if (announceRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(announceRafRef.current);
+      announceRafRef.current = null;
+    }
+    const pending = pendingPoliteRef.current;
+    if (pending) {
+      pendingPoliteRef.current = null;
+      setPoliteMessage(pending);
+    }
+  }, []);
+
+  const handleExportClose = useCallback(() => {
+    setExportOpen(false);
+    setExportError(null);
+    flushPendingPolite();
+  }, [flushPendingPolite]);
+
   const handleExport = async (req: ExportRequest) => {
-    if (state.pages.length === 0) return;
+    if (state.pages.length === 0 || isExportingRef.current) return;
+    isExportingRef.current = true;
     setIsExporting(true);
+    setExportError(null);
+    setPoliteMessage('');
+    pendingPoliteRef.current = null;
     try {
       const targetMime: 'image/jpeg' | 'image/png' =
         req.format === 'png' ? 'image/png' : 'image/jpeg';
@@ -252,7 +287,7 @@ function DocuLensWorkbench({
         const { exportPdf, sanitizeFilename } = await import('./export/pdfExporter');
         const pdfBlob = await exportPdf(assets, { pageSize: req.pageSize });
         downloadBlob(pdfBlob, `${sanitizeFilename(req.filename)}.pdf`);
-        setPoliteMessage('PDF saved');
+        pendingPoliteRef.current = 'PDF saved';
       } else {
         const { exportImages } = await import('./export/imageExporter');
         const imgResult = await exportImages(assets, {
@@ -260,14 +295,22 @@ function DocuLensWorkbench({
           baseName: req.filename,
         });
         downloadBlob(imgResult.blob, imgResult.filename);
-        setPoliteMessage(req.format === 'png' ? 'PNG saved' : 'JPEG saved');
+        pendingPoliteRef.current = req.format === 'png' ? 'PNG saved' : 'JPEG saved';
       }
 
       dispatch({ type: 'MARK_EXPORTED' });
       setExportOpen(false);
+      if (typeof requestAnimationFrame === 'function') {
+        announceRafRef.current = requestAnimationFrame(() => {
+          announceRafRef.current = null;
+          flushPendingPolite();
+        });
+      }
     } catch {
-      setAlertMessage('Export failed. Try lowering quality or exporting fewer pages.');
+      pendingPoliteRef.current = null;
+      setExportError('Export failed. Try lowering quality or exporting fewer pages.');
     } finally {
+      isExportingRef.current = false;
       setIsExporting(false);
     }
   };
@@ -279,8 +322,13 @@ function DocuLensWorkbench({
       <TopBar
         pageCount={state.pages.length}
         isProcessing={isAnyProcessing}
-        onOpenExport={() => setExportOpen(true)}
+        onOpenExport={() => {
+          setExportError(null);
+          setExportOpen(true);
+        }}
         onResetSession={() => {
+          latestSeqByPageRef.current.clear();
+          setCameraOpen(false);
           dispatch({ type: 'RESET_SESSION' });
           setPoliteMessage('Session cleared');
         }}
@@ -314,10 +362,6 @@ function DocuLensWorkbench({
               status={activePage.status}
               errorMessage={activePage.errorMessage}
               onQuadChange={handleQuadChange}
-              onAutoDetect={() => void handleAutoDetect()}
-              onRotate={() => handleRotatePage(activePage.id)}
-              onApplyCrop={handleApplyCrop}
-              onEditCrop={() => dispatch({ type: 'SET_MODE', mode: 'crop' })}
               onRetryProcessing={() => void renderPagePreview(activePage)}
             />
             <InspectorRail
@@ -348,7 +392,10 @@ function DocuLensWorkbench({
               dispatch({ type: 'REORDER_PAGE', fromIndex, toIndex })
             }
             onRotatePage={handleRotatePage}
-            onDeletePage={(pageId) => dispatch({ type: 'REMOVE_PAGE', pageId })}
+            onDeletePage={(pageId) => {
+              latestSeqByPageRef.current.delete(pageId);
+              dispatch({ type: 'REMOVE_PAGE', pageId });
+            }}
             onAddPhotos={(files) => void handleFilesSelected(files)}
             onOpenCamera={() => setCameraOpen(true)}
           />
@@ -359,7 +406,8 @@ function DocuLensWorkbench({
         open={exportOpen}
         pageCount={state.pages.length}
         isExporting={isExporting}
-        onClose={() => setExportOpen(false)}
+        errorMessage={exportError}
+        onClose={handleExportClose}
         onExport={(req) => void handleExport(req)}
       />
     </div>

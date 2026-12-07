@@ -125,7 +125,7 @@ describe('SessionFilmstrip', () => {
     expect(onMovePage).toHaveBeenCalledWith(0, 1);
   });
 
-  it('enforces --target-size touch targets and keyboard focus ring on .addBtn', () => {
+  it('enforces --target-size touch targets and keyboard focus ring on .addBtn and mobile layout rules', () => {
     const css = readFileSync(
       resolve(process.cwd(), 'src/components/SessionFilmstrip.module.css'),
       'utf8',
@@ -133,6 +133,9 @@ describe('SessionFilmstrip', () => {
     expect(css).toMatch(/\.addBtn\s*\{[^}]*min-block-size:\s*var\(--target-size\)/s);
     expect(css).toMatch(/\.addBtn\s*\{[^}]*min-inline-size:\s*var\(--target-size\)/s);
     expect(css).toMatch(/\.addBtn:has\(\+\s*\.hiddenInput:focus-visible\)\s*\{[^}]*outline:\s*var\(--focus-ring\)/s);
+    expect(css).toMatch(/@container\s+workbench\s*\(inline-size\s*<=\s*40rem\)[\s\S]*\.addGroup\s*\{[^}]*flex-direction:\s*column/s);
+    expect(css).toMatch(/@container\s+workbench\s*\(inline-size\s*<=\s*40rem\)[\s\S]*\.cardActions\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2,\s*auto\)/s);
+    expect(css).toMatch(/\.miniBtn:disabled\s*\{[^}]*opacity:\s*0\.5;[^}]*cursor:\s*not-allowed/s);
   });
 });
 
@@ -235,5 +238,91 @@ describe('ExportDialog (Review Focus #5)', () => {
     await user.selectOptions(screen.getByLabelText('Format'), 'png');
     expect(screen.queryByLabelText('Page size')).toBeNull();
     expect(screen.queryByLabelText(/JPEG quality/)).toBeNull();
+  });
+
+  it('renders inline role="alert" errorMessage inside dialog, focuses Download on every open, and resets drag state on pointercancel', () => {
+    const onClose1 = vi.fn();
+    const onClose2 = vi.fn();
+    const { rerender } = render(
+      <ExportDialog
+        open={false}
+        pageCount={2}
+        isExporting={false}
+        errorMessage={null}
+        onClose={onClose1}
+        onExport={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    rerender(
+      <ExportDialog
+        open={true}
+        pageCount={2}
+        isExporting={false}
+        errorMessage="Export failed. Try lowering quality."
+        onClose={onClose2}
+        onExport={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog') as HTMLDialogElement;
+    const downloadBtn = screen.getByRole('button', { name: 'Download' });
+    expect(document.activeElement).toBe(downloadBtn);
+    const alert = screen.getByRole('alert');
+    expect(dialog.contains(alert)).toBe(true);
+    expect(alert).toHaveTextContent('Export failed. Try lowering quality.');
+
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      right: 400,
+      top: 100,
+      bottom: 400,
+      width: 300,
+      height: 300,
+      x: 100,
+      y: 100,
+      toJSON: () => {},
+    });
+
+    // pointerdown outside -> pointercancel -> pointerup outside must NOT close
+    firePointer(dialog, 'pointerDown', { clientX: 20, clientY: 20 });
+    fireEvent(dialog, createEvent.pointerCancel(dialog));
+    firePointer(dialog, 'pointerUp', { clientX: 20, clientY: 20 });
+    expect(onClose2).not.toHaveBeenCalled();
+
+    // Closing invokes the latest stabilized onClose2 callback
+    firePointer(dialog, 'pointerDown', { clientX: 20, clientY: 20 });
+    firePointer(dialog, 'pointerUp', { clientX: 20, clientY: 20 });
+    expect(onClose1).not.toHaveBeenCalled();
+    expect(onClose2).toHaveBeenCalledTimes(1);
+
+    // Reopening focuses Download again
+    rerender(
+      <ExportDialog
+        open={false}
+        pageCount={2}
+        isExporting={false}
+        errorMessage={null}
+        onClose={onClose2}
+        onExport={vi.fn()}
+      />,
+    );
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    rerender(
+      <ExportDialog
+        open={true}
+        pageCount={2}
+        isExporting={false}
+        errorMessage={null}
+        onClose={onClose2}
+        onExport={vi.fn()}
+      />,
+    );
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Download' }));
+
+    const exportCss = readFileSync(resolve(process.cwd(), 'src/components/ExportDialog.module.css'), 'utf8');
+    expect(exportCss).toMatch(/\.primaryBtn:disabled\s*\{[^}]*opacity:\s*0\.5;[^}]*cursor:\s*not-allowed/s);
   });
 });

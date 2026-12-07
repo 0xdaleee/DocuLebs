@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +26,7 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
     }
   });
 
-  it('nudges top-left corner via Arrow keys (1% step, 0.2% with Shift)', () => {
+  it('nudges top-left corner via Arrow keys (1% step, 0.2% with Shift) and ignores Alt/Ctrl/Meta chords', () => {
     const onQuadChange = vi.fn();
     render(
       <CropStage
@@ -34,12 +36,13 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
         mode="crop"
         previewUrl={null}
         onQuadChange={onQuadChange}
-        onAutoDetect={vi.fn()}
-        onRotate={vi.fn()}
-        onApplyCrop={vi.fn()}
-        onEditCrop={vi.fn()}
       />,
     );
+
+    // QuickBar must not be rendered inside CropStage
+    expect(screen.queryByRole('button', { name: 'Auto-detect' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rotate 90°' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Apply crop' })).toBeNull();
 
     const tlHandle = screen.getByRole('button', { name: 'Top-left corner' });
     expect(tlHandle).toHaveAccessibleDescription(/Use arrow keys to move corner/i);
@@ -51,6 +54,15 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
     fireEvent.keyDown(tlHandle, { key: 'ArrowDown', shiftKey: true });
     const fineQuad = onQuadChange.mock.calls[1][0] as Quad;
     expect(fineQuad[0].y).toBeCloseTo(0.082, 4);
+
+    // Alt+ArrowLeft, Ctrl+ArrowRight, Meta+ArrowUp must not hijack browser navigation chords
+    const altEvent = createEvent.keyDown(tlHandle, { key: 'ArrowLeft', altKey: true });
+    fireEvent(tlHandle, altEvent);
+    expect(altEvent.defaultPrevented).toBe(false);
+
+    fireEvent.keyDown(tlHandle, { key: 'ArrowRight', ctrlKey: true });
+    fireEvent.keyDown(tlHandle, { key: 'ArrowUp', metaKey: true });
+    expect(onQuadChange).toHaveBeenCalledTimes(2);
   });
 
   it('projects keyboard nudging back to source space when rotated 90 degrees', () => {
@@ -63,10 +75,6 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
         mode="crop"
         previewUrl={null}
         onQuadChange={onQuadChange}
-        onAutoDetect={vi.fn()}
-        onRotate={vi.fn()}
-        onApplyCrop={vi.fn()}
-        onEditCrop={vi.fn()}
       />,
     );
 
@@ -78,42 +86,49 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
     expect(nextQuad[0].y).toBeCloseTo(0.07, 4);
   });
 
-  it('shows the magnifier loupe during corner pointer drag and hides it on pointer up', () => {
+  it('shows the magnifier loupe during corner pointer drag, flips/clamps near edges, uses --reg-cobalt, and hides on pointerup/lostpointercapture/mode or blob change', () => {
     const onQuadChange = vi.fn();
     const drawImageSpy = vi.fn();
+    const fillRectSpy = vi.fn();
     const strokeSpy = vi.fn();
+    const mockCtx = {
+      clearRect: vi.fn(),
+      fillRect: fillRectSpy,
+      drawImage: drawImageSpy,
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: strokeSpy,
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      strokeStyle: '',
+      fillStyle: '',
+    } as unknown as CanvasRenderingContext2D;
     const getContextSpy = vi
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue({
-        clearRect: vi.fn(),
-        drawImage: drawImageSpy,
-        beginPath: vi.fn(),
-        moveTo: vi.fn(),
-        lineTo: vi.fn(),
-        stroke: strokeSpy,
-        save: vi.fn(),
-        restore: vi.fn(),
-        translate: vi.fn(),
-        rotate: vi.fn(),
-      } as unknown as CanvasRenderingContext2D);
+      .mockReturnValue(mockCtx);
+    document.documentElement.style.setProperty('--reg-cobalt', '#4D9BFF');
+    document.documentElement.style.setProperty('--surface-elevated', '#2A3341');
 
     try {
-      const { container } = render(
+      const blobA = new Blob(['a'], { type: 'image/jpeg' });
+      const blobB = new Blob(['b'], { type: 'image/jpeg' });
+      const { container, rerender } = render(
         <CropStage
-          sourceBlob={new Blob(['x'], { type: 'image/jpeg' })}
+          sourceBlob={blobA}
           quad={FALLBACK_QUAD}
           rotation={0}
           mode="crop"
           previewUrl={null}
           onQuadChange={onQuadChange}
-          onAutoDetect={vi.fn()}
-          onRotate={vi.fn()}
-          onApplyCrop={vi.fn()}
-          onEditCrop={vi.fn()}
         />,
       );
 
       const canvas = screen.getByLabelText('Document crop canvas') as HTMLCanvasElement;
+      canvas.width = 400;
+      canvas.height = 400;
       const frame = canvas.parentElement!;
       vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({
         left: 0,
@@ -133,17 +148,22 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
       fireEvent.pointerDown(brHandle, { pointerId: 1 });
       const canvases = container.querySelectorAll('canvas');
       expect(canvases).toHaveLength(2);
-      // Verify 2.5x zoom sample span (112 / 2.5 = 44.8) and crosshair stroke when source canvas has dimensions
+      const loupeEl = canvases[1].parentElement!;
+      // (0.92, 0.92): x > 0.85 shifts left (-100%), y >= 0.30 stays above (-130%)
+      expect(loupeEl.style.transform).toBe('translate(-100%, -130%)');
+      expect(fillRectSpy).toHaveBeenCalledWith(0, 0, 112, 112);
+      expect(mockCtx.strokeStyle).toBe('#4D9BFF');
+      // Verify 2.5x zoom sample span (112 / 2.5 = 44.8) and crosshair stroke
       expect(drawImageSpy).toHaveBeenCalledWith(
         canvas,
         expect.any(Number),
         expect.any(Number),
-        112 / 2.5,
-        112 / 2.5,
+        expect.closeTo(112 / 2.5, 3),
+        expect.closeTo(112 / 2.5, 3),
         0,
         0,
-        112,
-        112,
+        expect.closeTo(112, 3),
+        expect.closeTo(112, 3),
       );
       expect(strokeSpy).toHaveBeenCalled();
 
@@ -158,12 +178,103 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
 
       fireEvent.pointerUp(brHandle, { pointerId: 1 });
       expect(container.querySelectorAll('canvas')).toHaveLength(1);
+
+      // Drag top-left corner at (0, 0): flips below (+30%) and shifts right (0%), and clamps drawImage source rect >= 0
+      drawImageSpy.mockClear();
+      const edgeQuad: Quad = [
+        { x: 0, y: 0 },
+        { x: 0.9, y: 0.1 },
+        { x: 0.9, y: 0.9 },
+        { x: 0.1, y: 0.9 },
+      ];
+      rerender(
+        <CropStage
+          sourceBlob={blobA}
+          quad={edgeQuad}
+          rotation={0}
+          mode="crop"
+          previewUrl={null}
+          onQuadChange={onQuadChange}
+        />,
+      );
+      const tlHandle = screen.getByRole('button', { name: 'Top-left corner' });
+      fireEvent.pointerDown(tlHandle, { pointerId: 2 });
+      const topLoupe = container.querySelectorAll('canvas')[1].parentElement!;
+      expect(topLoupe.style.transform).toBe('translate(0%, 30%)');
+      // At (0,0), rawSx = -22.4, rawSy = -22.4 -> clamped sx=0, sy=0, sw=22.4, sh=22.4, dx=56, dy=56, dw=56, dh=56
+      expect(drawImageSpy).toHaveBeenCalledWith(
+        canvas,
+        0,
+        0,
+        expect.closeTo(22.4, 3),
+        expect.closeTo(22.4, 3),
+        expect.closeTo(56, 3),
+        expect.closeTo(56, 3),
+        expect.closeTo(56, 3),
+        expect.closeTo(56, 3),
+      );
+
+      // lostpointercapture clears activeCorner and hides loupe
+      fireEvent(tlHandle, new Event('lostpointercapture', { bubbles: true }));
+      expect(container.querySelectorAll('canvas')).toHaveLength(1);
+
+      // Changing sourceBlob while active clears activeCorner
+      fireEvent.pointerDown(tlHandle, { pointerId: 3 });
+      expect(container.querySelectorAll('canvas')).toHaveLength(2);
+      rerender(
+        <CropStage
+          sourceBlob={blobB}
+          quad={edgeQuad}
+          rotation={0}
+          mode="crop"
+          previewUrl={null}
+          onQuadChange={onQuadChange}
+        />,
+      );
+      expect(container.querySelectorAll('canvas')).toHaveLength(1);
+
+      // Switching away from crop mode and back clears activeCorner
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Top-left corner' }), { pointerId: 4 });
+      expect(container.querySelectorAll('canvas')).toHaveLength(2);
+      rerender(
+        <CropStage
+          sourceBlob={blobB}
+          quad={edgeQuad}
+          rotation={0}
+          mode="enhance"
+          previewUrl="blob:preview"
+          onQuadChange={onQuadChange}
+        />,
+      );
+      rerender(
+        <CropStage
+          sourceBlob={blobB}
+          quad={edgeQuad}
+          rotation={0}
+          mode="crop"
+          previewUrl="blob:preview"
+          onQuadChange={onQuadChange}
+        />,
+      );
+      expect(container.querySelectorAll('canvas')).toHaveLength(1);
     } finally {
+      document.documentElement.style.removeProperty('--reg-cobalt');
+      document.documentElement.style.removeProperty('--surface-elevated');
       getContextSpy.mockRestore();
     }
   });
 
-  it('renders error and retry action in enhance mode when status is error', async () => {
+  it('enforces bounded mobile sizing CSS and 1.5rem padding without quickBar in CropStage.module.css', () => {
+    const css = readFileSync(resolve('src/components/CropStage.module.css'), 'utf8');
+    expect(css).toMatch(/\.stage\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)[^}]*padding:\s*1\.5rem/s);
+    expect(css).toMatch(/\.frame\s*\{[^}]*min-inline-size:\s*0;[^}]*min-block-size:\s*0;[^}]*max-inline-size:\s*100%;[^}]*max-block-size:\s*100%/s);
+    expect(css).toMatch(/\.canvas\s*\{[^}]*max-inline-size:\s*100%;[^}]*max-block-size:\s*100%;[^}]*inline-size:\s*auto;[^}]*block-size:\s*auto/s);
+    expect(css).toMatch(/\.previewImg\s*\{[^}]*max-inline-size:\s*100%;[^}]*max-block-size:\s*100%;[^}]*inline-size:\s*auto;[^}]*block-size:\s*auto/s);
+    expect(css).not.toContain('100dvh - 14rem');
+    expect(css).not.toContain('.quickBar');
+  });
+
+  it('renders error and retry action in enhance mode when status is error and has no quickBar buttons', async () => {
     const user = userEvent.setup();
     const onRetryProcessing = vi.fn();
     render(
@@ -176,14 +287,12 @@ describe('CropStage rotation coordinate projection & keyboard corner nudging', (
         status="error"
         errorMessage="Worker crashed"
         onQuadChange={vi.fn()}
-        onAutoDetect={vi.fn()}
-        onRotate={vi.fn()}
-        onApplyCrop={vi.fn()}
-        onEditCrop={vi.fn()}
         onRetryProcessing={onRetryProcessing}
       />,
     );
 
+    expect(screen.queryByRole('button', { name: 'Edit crop' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rotate 90°' })).toBeNull();
     expect(screen.getByText('Worker crashed')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Retry processing' }));
     expect(onRetryProcessing).toHaveBeenCalledTimes(1);
@@ -254,9 +363,13 @@ describe('InspectorRail', () => {
 
     await user.click(screen.getByRole('button', { name: 'Auto-detect' }));
     await user.click(screen.getByRole('button', { name: 'Full image' }));
-    await user.click(screen.getByRole('button', { name: 'Apply crop' }));
+    await user.click(screen.getByRole('button', { name: 'Rotate 90°' }));
+    const applyBtn = screen.getByRole('button', { name: 'Apply crop' });
+    expect(applyBtn.className).toMatch(/primaryToolBtn/);
+    await user.click(applyBtn);
     expect(onAutoDetect).toHaveBeenCalledTimes(1);
     expect(onFullFrame).toHaveBeenCalledTimes(1);
+    expect(onRotate).toHaveBeenCalledTimes(1);
     expect(onApplyCrop).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -275,6 +388,6 @@ describe('InspectorRail', () => {
     await user.click(screen.getByRole('button', { name: 'Edit crop' }));
     await user.click(screen.getByRole('button', { name: 'Rotate 90°' }));
     expect(onEditCrop).toHaveBeenCalledTimes(1);
-    expect(onRotate).toHaveBeenCalledTimes(1);
+    expect(onRotate).toHaveBeenCalledTimes(2);
   });
 });

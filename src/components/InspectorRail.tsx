@@ -46,7 +46,10 @@ export function InspectorRail({
             <button type="button" className={styles.toolBtn} onClick={onFullFrame}>
               Full image
             </button>
-            <button type="button" className={styles.toolBtn} onClick={onApplyCrop}>
+            <button type="button" className={styles.toolBtn} onClick={onRotate}>
+              Rotate 90°
+            </button>
+            <button type="button" className={styles.primaryToolBtn} onClick={onApplyCrop}>
               Apply crop
             </button>
           </>
